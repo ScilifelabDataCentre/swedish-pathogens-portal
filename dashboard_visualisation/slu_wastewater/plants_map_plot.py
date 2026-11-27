@@ -23,7 +23,7 @@ combined_stockholm_text = "Stockholm (Bromma, Grödinge, Henriksdal and Käppala
 # File paths for the map data
 script_dir = Path(__file__).resolve().parent
 ww_plant_info_file = script_dir / "map_data" / "ww_plants_locations.csv"
-sweden_geojson_file = script_dir / "map_data" / "sweden-counties.geojson"
+sweden_geojson_file = script_dir.parent / "map_data" / "sweden-counties.geojson"
 
 
 def get_ww_plants_map_plot(
