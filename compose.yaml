@@ -51,7 +51,7 @@ services:
         condition: service_started
   # Postgresql DB
   db:
-    image: postgres:18.7-trixie@sha256:f5cbc081c25690710f3fc6f4c61a7565382bae01ca0d0f2028a53d7926b85a20
+    image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     container_name: spp_db
     env_file:
       - .env
