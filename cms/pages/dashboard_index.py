@@ -30,6 +30,7 @@ class DashboardIndexPage(Page):
     htmx_template = "cms/pages/dashboard_index.html#dashboards_grid"
     parent_page_types = ["cms.HomePage"]
     subpage_types = [
+        "cms.CriticalMicrobesDashboardPage",
         "cms.DashboardPage",
         "cms.DrrDatasetPage",
         "cms.LiverResourceDashboardPage",

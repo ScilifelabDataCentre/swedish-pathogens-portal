@@ -1,0 +1,27 @@
+{% extends "cms/base.html" %}
+
+{% load toc wagtailcore_tags %}
+
+{% block content %}
+
+
+<!-- Data last updated date and Type -->
+<p class="text-pp-dark-grey mb-6 flex items-center gap-2 flex-wrap">
+    <span class="badge badge-ghost badge-lg">{{ page.get_data_status_display }}</span>
+    {% if page.dashboard_data_updated_at %}
+        <span>
+            Data last updated:
+            <time datetime="{{ page.dashboard_data_updated_at|date:"Y-m-d" }}">
+                {{ page.dashboard_data_updated_at|date:"F j, Y" }}
+            </time>
+        </span>
+    {% endif %}
+</p>
+
+{% if page.show_toc %}
+    {% content_with_toc page.critical_microbes_content %}
+{% else %}
+    {% include_block page.critical_microbes_content %}
+{% endif %}
+
+{% endblock %}
