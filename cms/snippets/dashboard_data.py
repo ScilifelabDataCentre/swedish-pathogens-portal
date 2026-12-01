@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING
 
+import polars as pl
 import structlog
 from django.contrib.contenttypes.fields import GenericRelation
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -282,7 +283,14 @@ class DashboardData(RevisionMixin, models.Model):
 
             try:
                 self._regenerate_figures_from_storage(original_date)
-            except (FileNotFoundError, ValueError, OSError, TypeError, KeyError) as exc:
+            except (
+                FileNotFoundError,
+                ValueError,
+                OSError,
+                TypeError,
+                KeyError,
+                pl.exceptions.PolarsError,
+            ) as exc:
                 self._regeneration_error = str(exc)
                 self.data_updated_at = original_date
                 LOGGER.warning(
