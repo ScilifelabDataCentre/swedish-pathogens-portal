@@ -1,4 +1,4 @@
-"""Generate the region data request status map for the CRITICAL Microbes dashboard."""
+"""Generate the region data request status map for the Critical Microbes dashboard."""
 
 import json
 from pathlib import Path

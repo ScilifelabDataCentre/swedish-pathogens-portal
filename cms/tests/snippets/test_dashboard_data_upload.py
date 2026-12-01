@@ -1,5 +1,6 @@
 """Tests for DashboardData CSV validation and viz service integration."""
 
+import zipfile
 from datetime import date
 from io import BytesIO
 from unittest.mock import patch
@@ -12,7 +13,7 @@ from cms.snippets.dashboard_data import DashboardData, get_dashboard_data_save_f
 from cms.tests.utils import validate_csv
 from dashboard_visualisation import generate_figures
 from dashboard_visualisation.registry import VIZ_MODULES
-from dashboard_visualisation.utils.uploads import calculate_file_hash
+from dashboard_visualisation.utils.uploads import calculate_file_hash, read_zip_files
 
 SAMPLE_DASHBOARD_SLUG = "sample-dashboard"
 SAMPLE_VIZ_MODULE = "cms.tests.sample_viz"
@@ -573,3 +574,16 @@ class TestUploadedBy(TestCase):
         request.user = admin
         apply_uploaded_by(row, request)
         self.assertEqual(row.uploaded_by, "original-editor")
+
+
+class TestReadZipFiles(TestCase):
+    """Test the read_zip_files function."""
+
+    def test_reads_files_by_name_from_a_compressed_folder(self) -> None:
+        """Files inside a folder are found by name and the macOS metadata file is skipped."""
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("folder/region_status.csv", "region")
+            archive.writestr("__MACOSX/folder/._region_status.csv", "metadata")
+
+        self.assertEqual(read_zip_files(buffer), {"region_status.csv": b"region"})

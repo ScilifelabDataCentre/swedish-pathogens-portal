@@ -1,24 +1,35 @@
-"""Generate plots for the CRITICAL Microbes dashboard visualisation."""
+"""Generate plots for the Critical Microbes dashboard visualisation."""
 
+import io
 from typing import Any, TypedDict
 
 import polars as pl
 
-from dashboard_visualisation.critical_microbes.constants import DATA_STATUSES, REQUIRED_COLUMNS
+from dashboard_visualisation.critical_microbes.available_datasets import read_available_datasets
+from dashboard_visualisation.critical_microbes.constants import DATA_STATUSES, REGION_STATUS_COLUMNS
 from dashboard_visualisation.critical_microbes.request_status_map_plot import (
     get_critical_microbes_request_status_map_plot,
 )
 from dashboard_visualisation.utils.plotly import figure_to_json
-from dashboard_visualisation.utils.uploads import SourceFile, read_csv_dataframe
+from dashboard_visualisation.utils.uploads import (
+    SourceFile,
+    read_csv_dataframe,
+    read_zip_files,
+)
 
 
 def generate_figures(source_file: SourceFile) -> dict[str, Any]:
-    """Generate Plotly figures and key numbers for the CRITICAL Microbes dashboard."""
-    data = read_csv_dataframe(source_file, columns=list(REQUIRED_COLUMNS))
+    """Generate the map, key numbers and available datasets from the uploaded zip."""
+    files = read_zip_files(source_file)
+    region_status_csv = io.BytesIO(files["region_status.csv"])
+    available_datasets_csv = io.BytesIO(files["available_datasets.csv"])
+
+    data = read_csv_dataframe(region_status_csv, columns=list(REGION_STATUS_COLUMNS))
     fig = get_critical_microbes_request_status_map_plot(data)
     return {
         "critical_microbes_request_status_map": figure_to_json(fig),
         "critical_microbes_key_numbers": get_critical_microbes_key_numbers(data),
+        "critical_microbes_available_datasets": read_available_datasets(available_datasets_csv),
     }
 
 

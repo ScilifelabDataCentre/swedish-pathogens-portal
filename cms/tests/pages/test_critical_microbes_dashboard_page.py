@@ -1,8 +1,5 @@
 """Tests for the CriticalMicrobesDashboardPage model."""
 
-from pathlib import Path
-
-from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from wagtail.models import Page, Site
 from wagtail.test.utils import WagtailPageTestCase
@@ -13,15 +10,7 @@ from cms.pages.dashboard_index import DashboardIndexPage
 from cms.pages.home import HomePage
 from cms.snippets.dashboard_data import DashboardData
 from cms.tests.utils import create_test_image
-
-SAMPLE_CSV = (
-    Path(settings.BASE_DIR)
-    / "dashboard_visualisation"
-    / "tests"
-    / "fixtures"
-    / "critical_microbes"
-    / "region_status.csv"
-)
+from dashboard_visualisation.tests.fixtures.critical_microbes.utils import build_source_zip
 
 
 class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
@@ -52,7 +41,7 @@ class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
             description="Critical Microbes description",
             image=cls.image,
             data_status="active",
-            critical_microbes_content=[("key_numbers", None)],
+            critical_microbes_content=[("key_numbers", None), ("available_datasets", None)],
         )
         cls.index.add_child(instance=cls.page)
         cls.page.save_revision().publish()
@@ -65,14 +54,18 @@ class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
             "critical_microbes_content",
         )
 
-    def test_renders_key_numbers_counted_from_upload(self) -> None:
-        """Uploading the region status CSV counts the regions and shows them as tiles."""
+    def _upload_source_zip(self) -> None:
         DashboardData.objects.create(
             dashboard_slug="critical-microbes",
             source_file=SimpleUploadedFile(
-                "region_status.csv", SAMPLE_CSV.read_bytes(), "text/csv"
+                "critical_microbes.zip", build_source_zip(), "application/zip"
             ),
         )
+
+    def test_renders_key_numbers_counted_from_upload(self) -> None:
+        """Uploading the zip counts the regions in region_status.csv and shows them as tiles."""
+        self._upload_source_zip()
+
         response = self.client.get(self.page.url)
 
         self.assertContains(response, "Under review")
@@ -81,7 +74,20 @@ class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
 
         self.assertNotContains(response, "Key numbers are currently unavailable.")
 
-    def test_renders_message_without_key_numbers(self) -> None:
-        """Without uploaded key numbers, a short message is shown instead."""
+    def test_renders_available_datasets_from_upload(self) -> None:
+        """Uploading the zip shows available_datasets.csv as a table with filters."""
+        self._upload_source_zip()
+
         response = self.client.get(self.page.url)
+
+        self.assertContains(response, "Example register A")
+        self.assertContains(response, '<option value="Provider C"')
+        self.assertContains(response, 'href="https://example.org/register-a"')
+        self.assertNotContains(response, "Available datasets are currently unavailable.")
+
+    def test_renders_messages_without_upload(self) -> None:
+        """Without an upload, short messages are shown instead of the key numbers and table."""
+        response = self.client.get(self.page.url)
+
         self.assertContains(response, "Key numbers are currently unavailable.")
+        self.assertContains(response, "Available datasets are currently unavailable.")

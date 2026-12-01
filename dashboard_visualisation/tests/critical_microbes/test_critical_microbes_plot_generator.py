@@ -1,6 +1,6 @@
-"""Tests for CRITICAL Microbes figure generation."""
+"""Tests for Critical Microbes figure generation."""
 
-from pathlib import Path
+import io
 
 from django.test import SimpleTestCase
 
@@ -8,21 +8,26 @@ from dashboard_visualisation.critical_microbes.plot_generator import (
     generate_figures,
     get_critical_microbes_key_numbers,
 )
-from dashboard_visualisation.utils.uploads import read_csv_dataframe
-
-SAMPLE_CSV = (
-    Path(__file__).resolve().parent.parent / "fixtures" / "critical_microbes" / "region_status.csv"
+from dashboard_visualisation.tests.fixtures.critical_microbes.utils import (
+    FIXTURES_DIR,
+    build_source_zip,
 )
+from dashboard_visualisation.utils.uploads import read_csv_dataframe
 
 
 class TestGenerateFigures(SimpleTestCase):
     """Test the generate_figures function."""
 
-    def test_returns_map_and_key_numbers(self) -> None:
-        """The region status map and the key numbers are produced."""
-        figures = generate_figures(SAMPLE_CSV)
+    def test_returns_map_key_numbers_and_available_datasets(self) -> None:
+        """Both CSV files in the zip are used."""
+        figures = generate_figures(io.BytesIO(build_source_zip()))
         self.assertEqual(
-            set(figures), {"critical_microbes_request_status_map", "critical_microbes_key_numbers"}
+            set(figures),
+            {
+                "critical_microbes_request_status_map",
+                "critical_microbes_key_numbers",
+                "critical_microbes_available_datasets",
+            },
         )
 
 
@@ -31,7 +36,8 @@ class TestGetCriticalMicrobesKeyNumbers(SimpleTestCase):
 
     def test_counts_regions_per_status_in_pipeline_order(self) -> None:
         """One count per status, from the sample file."""
-        key_numbers = get_critical_microbes_key_numbers(read_csv_dataframe(SAMPLE_CSV))
+        data = read_csv_dataframe(FIXTURES_DIR / "region_status.csv")
+        key_numbers = get_critical_microbes_key_numbers(data)
 
         self.assertEqual(
             key_numbers,

@@ -300,7 +300,7 @@ class TestDashboardIndexPageModel(DashboardPageTestCase):
         self.assertEqual(DashboardIndexPage.parent_page_types, ["cms.HomePage"])
 
     def test_subpage_types_allows_dashboard_page_types(self) -> None:
-        """Test that standard, CRITICAL Microbes, DRR, liver, and SLU dashboards are allowed."""
+        """Test that standard, Critical Microbes, DRR, liver, and SLU dashboards are allowed."""
         self.assertEqual(
             DashboardIndexPage.subpage_types,
             [

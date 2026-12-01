@@ -1,0 +1,78 @@
+{% comment %}
+    Available datasets table on the Critical Microbes dashboard. This template is passed via
+    "StaticBlock" in the "CriticalMicrobesDashboardPage" model. 
+    It's built from the "available_datasets.csv" file uploaded by the researcher. 
+{% endcomment %}
+
+{% if available_datasets %}
+{% with t=available_datasets.table %}
+<section class="my-6">
+    <div id="data-table-{{ t.table_id }}-controls"
+         class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+
+        <label class="form-control">
+            <span class="label-text text-xs">Search</span>
+            <input type="search" name="search" value="{{ t.search }}" placeholder="Search…" autocomplete="off"
+                   class="input input-sm input-bordered"
+                   hx-get="{{ t.table_url }}" hx-trigger="input changed delay:300ms, search"
+                   hx-target="#data-table-{{ t.table_id }}-content"
+                   hx-include="#data-table-{{ t.table_id }}-controls"
+                   hx-indicator="#data-table-{{ t.table_id }}-loading">
+        </label>
+
+        <label class="form-control">
+            <span class="label-text text-xs">Category</span>
+            <select name="category" class="select select-sm select-bordered"
+                    hx-get="{{ t.table_url }}" hx-trigger="change"
+                    hx-target="#data-table-{{ t.table_id }}-content"
+                    hx-include="#data-table-{{ t.table_id }}-controls"
+                    hx-indicator="#data-table-{{ t.table_id }}-loading">
+                <option value="">All</option>
+                {% for category in available_datasets.categories %}
+                    <option value="{{ category }}" {% if category == available_datasets.selected_category %}selected{% endif %}>{{ category }}</option>
+                {% endfor %}
+            </select>
+        </label>
+
+        <label class="form-control">
+            <span class="label-text text-xs">Provider</span>
+            <select name="provider" class="select select-sm select-bordered"
+                    hx-get="{{ t.table_url }}" hx-trigger="change"
+                    hx-target="#data-table-{{ t.table_id }}-content"
+                    hx-include="#data-table-{{ t.table_id }}-controls"
+                    hx-indicator="#data-table-{{ t.table_id }}-loading">
+                <option value="">All</option>
+                {% for provider in available_datasets.providers %}
+                    <option value="{{ provider }}" {% if provider == available_datasets.selected_provider %}selected{% endif %}>{{ provider }}</option>
+                {% endfor %}
+            </select>
+        </label>
+
+        <label class="form-control">
+            <span class="label-text text-xs">Rows per page</span>
+            <select name="per_page" class="select select-sm select-bordered"
+                    hx-get="{{ t.table_url }}" hx-trigger="change"
+                    hx-target="#data-table-{{ t.table_id }}-content"
+                    hx-include="#data-table-{{ t.table_id }}-controls"
+                    hx-indicator="#data-table-{{ t.table_id }}-loading">
+                {% for option in t.per_page_options %}
+                    <option value="{{ option }}" {% if option == t.per_page %}selected{% endif %}>{{ option }}</option>
+                {% endfor %}
+            </select>
+        </label>
+    </div>
+
+    <div class="relative mt-4 min-h-20">
+        <div id="data-table-{{ t.table_id }}-loading"
+             class="htmx-indicator absolute inset-0 z-10 flex items-center justify-center rounded-box bg-base-100/60">
+            <span class="loading loading-spinner loading-lg text-accent" aria-label="Loading"></span>
+        </div>
+        <div id="data-table-{{ t.table_id }}-content" aria-live="polite">
+            {% include "cms/components/data_table_content.html" %}
+        </div>
+    </div>
+</section>
+{% endwith %}
+{% else %}
+<p class="text-sm text-gray-500">Available datasets are currently unavailable.</p>
+{% endif %}

@@ -1,8 +1,9 @@
-"""Upload I/O helpers: source files, hashing, and CSV read/validation."""
+"""Upload I/O helpers: source files, hashing, CSV read/validation, and zip reading."""
 
 import csv
 import hashlib
 import io
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
@@ -11,6 +12,8 @@ import polars as pl
 from django.db.models.fields.files import FieldFile
 
 type SourceFile = str | Path | BinaryIO
+
+MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 
 
 def is_field_file(source_file: object) -> bool:
@@ -138,6 +141,34 @@ def read_csv_dataframe(
         columns=columns,
         null_values=null_values,
     )
+
+
+def read_zip_files(source_file: SourceFile) -> dict[str, bytes]:
+    """Return a dict of each file in the zip and its content as bytes.
+
+    On save, the upload is a FieldFile pointing at the stored file, which must be opened
+    before reading. A new upload in the admin form, a path or a BytesIO is already readable.
+    """
+
+    def _process_zip_files(zip_file: SourceFile) -> dict[str, bytes]:
+        """Process the files in the zip and return a dict of their names and content as bytes."""
+        files: dict[str, bytes] = {}
+        with zipfile.ZipFile(zip_file) as archive:
+            if sum(member.file_size for member in archive.infolist()) > MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise ValueError(
+                    "The zip is too large when unzipped "
+                    f"(limit {MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB)."
+                )
+            for member in archive.infolist():
+                if member.is_dir() or member.filename.startswith("__MACOSX/"):
+                    continue
+                files[Path(member.filename).name] = archive.read(member)
+        return files
+
+    if is_field_file(source_file):
+        with source_file.open("rb") as stored_file:
+            return _process_zip_files(stored_file)
+    return _process_zip_files(source_file)
 
 
 @dataclass

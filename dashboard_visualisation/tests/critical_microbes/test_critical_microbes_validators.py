@@ -1,26 +1,55 @@
-"""Tests for the CRITICAL Microbes column validator."""
+"""Tests for the Critical Microbes upload validator."""
+
+import io
 
 from django.test import SimpleTestCase
 
-from dashboard_visualisation.critical_microbes.constants import REQUIRED_COLUMNS
-from dashboard_visualisation.critical_microbes.validators import validate_source_columns
+from dashboard_visualisation.critical_microbes.validators import validate_source_file
+from dashboard_visualisation.tests.fixtures.critical_microbes.utils import (
+    FIXTURES_DIR,
+    build_source_zip,
+    build_zip,
+)
 
 
-class TestValidateSourceColumns(SimpleTestCase):
-    """Test the validate_source_columns function."""
+class TestValidateSourceFile(SimpleTestCase):
+    """Test the validate_source_file function."""
 
-    def test_returns_none_when_all_expected_columns_are_present(self) -> None:
-        """All required columns present passes."""
-        self.assertIsNone(validate_source_columns(list(REQUIRED_COLUMNS)))
+    def setUp(self) -> None:
+        """Read the fixture CSV files."""
+        self.region_status = (FIXTURES_DIR / "region_status.csv").read_bytes()
+        self.available_datasets = (FIXTURES_DIR / "available_datasets.csv").read_bytes()
 
-    def test_returns_missing_column(self) -> None:
-        """A single missing column is reported."""
-        result = validate_source_columns(["region", "status"])
+    def test_accepts_zip_with_both_files(self) -> None:
+        """A zip holding both CSV files, with their columns, passes."""
+        self.assertIsNone(validate_source_file(io.BytesIO(build_source_zip())))
 
-        self.assertEqual(result, "Missing columns: status_date")
+    def test_rejects_upload_that_is_not_a_zip(self) -> None:
+        """A CSV uploaded on its own is rejected, naming the files the zip needs."""
+        result = validate_source_file(io.BytesIO(self.region_status))
 
-    def test_returns_all_missing_columns(self) -> None:
-        """All missing columns are reported, sorted."""
-        result = validate_source_columns(["region"])
+        self.assertEqual(
+            result,
+            "An error occurred while reading your zip file: File is not a zip file "
+            "Upload a .zip file containing the following files: "
+            "region_status.csv, available_datasets.csv.",
+        )
 
-        self.assertEqual(result, "Missing columns: status, status_date")
+    def test_reports_missing_file(self) -> None:
+        """A zip without one of the files is rejected."""
+        upload = build_zip({"region_status.csv": self.region_status})
+        result = validate_source_file(io.BytesIO(upload))
+
+        self.assertEqual(result, "The zip is missing the file: 'available_datasets.csv'.")
+
+    def test_reports_missing_columns(self) -> None:
+        """Missing columns are reported with the file they are missing from."""
+        upload = build_zip(
+            {
+                "region_status.csv": b"region,status\nUppsala,Levererat\n",
+                "available_datasets.csv": self.available_datasets,
+            }
+        )
+        result = validate_source_file(io.BytesIO(upload))
+
+        self.assertEqual(result, "region_status.csv is missing the following columns: status_date")

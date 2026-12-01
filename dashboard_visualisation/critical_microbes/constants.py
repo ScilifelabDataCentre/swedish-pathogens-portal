@@ -1,9 +1,27 @@
-"""Constant variables/values for the CRITICAL Microbes dashboard visualisation."""
+"""Constant variables/values for the Critical Microbes dashboard visualisation."""
 
 from dataclasses import dataclass
 
-# Columns that must be present in the uploaded CSV file for this dashboard.
-REQUIRED_COLUMNS = ("region", "status", "status_date")
+# Columns needed inside the user uploaded region_status.csv
+REGION_STATUS_COLUMNS = ("region", "status", "status_date")
+
+# Columns needed inside the user uploaded available_datasets.csv
+AVAILABLE_DATASETS_COLUMNS = (
+    "Dataset / register",
+    "Provider",
+    "Category",
+    "What it contains",
+    "Potential study use",
+    "Year coverage",
+    "Variables",
+    "Documentation",
+)
+
+# The CSV files in the uploaded zip, and the columns each must have.
+SOURCE_FILE_COLUMNS = {
+    "region_status.csv": REGION_STATUS_COLUMNS,
+    "available_datasets.csv": AVAILABLE_DATASETS_COLUMNS,
+}
 
 
 @dataclass(frozen=True)

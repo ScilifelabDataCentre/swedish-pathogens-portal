@@ -1,4 +1,4 @@
-"""Tests for the CRITICAL Microbes region status map."""
+"""Tests for the Critical Microbes region status map."""
 
 from pathlib import Path
 
