@@ -53,8 +53,8 @@ LOGGER = structlog.get_logger(__name__)
 _SKIP_FILE_HOOK_ATTR = "_dashboard_data_skip_file_hook"
 _UNSUPPORTED_SOURCE_EXTENSIONS = {".numbers", ".xlsx", ".xls", ".ods"}
 _SOURCE_FILE_HELP_TEXT = (
-    "Source data file for this dashboard. Upload CSV only "
-    "(export from Numbers/Excel as CSV — .numbers files are not supported)."
+    "Source data file for this dashboard: usually a CSV, but some dashboards need a .zip "
+    "of several files. Spreadsheet files (.xlsx, .numbers) cannot be uploaded on their own."
 )
 
 
@@ -103,8 +103,8 @@ class DashboardDataForm(WagtailAdminModelForm):
         extension = name[name.rfind(".") :].lower() if "." in name else ""
         if extension in _UNSUPPORTED_SOURCE_EXTENSIONS:
             raise ValidationError(
-                f'"{name}" cannot be used directly. Export the spreadsheet as CSV '
-                "(File → Export To → CSV in Numbers/Excel) and upload the .csv file."
+                f'"{name}" cannot be uploaded on its own. Export it as CSV (File → Export To → '
+                "CSV in Numbers/Excel), or upload a .zip if this dashboard needs one."
             )
 
         if not _is_new_source_file_upload(source_file):
