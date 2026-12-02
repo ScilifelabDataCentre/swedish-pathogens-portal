@@ -49,16 +49,14 @@ class TestGetCriticalMicrobesRequestStatusMapPlot(SimpleTestCase):
 
         self.assertEqual([len(trace.locations) for trace in fig.data], [1, 0, 0, 0])
 
-    def test_hover_shows_english_swedish_and_date(self) -> None:
-        """Hover data holds the English label, the Swedish value and the date line."""
+    def test_hover_shows_status_and_date(self) -> None:
+        """Hover data holds the English label and the date line."""
         delivered = self.fig.data[-1]
 
         self.assertEqual(list(delivered.locations), ["Västerbotten"])
-        self.assertEqual(
-            list(delivered.customdata[0]), ["Data available", "(Levererat)", "<br>Since 2026-11-14"]
-        )
+        self.assertEqual(list(delivered.customdata[0]), ["Data available", "<br>Since 2026-11-14"])
 
     def test_hover_has_no_date_for_ej_sand(self) -> None:
         """Regions without a date get no Since line."""
         planned = self.fig.data[0]
-        self.assertTrue(all(row[2] == "" for row in planned.customdata))
+        self.assertTrue(all(row[1] == "" for row in planned.customdata))

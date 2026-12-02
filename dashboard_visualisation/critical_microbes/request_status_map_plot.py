@@ -28,7 +28,7 @@ def get_critical_microbes_request_status_map_plot(data: pl.DataFrame) -> go.Figu
         hover_data: list[list[str]] = []
         for status_date in rows["status_date"].to_list():
             since = "" if status_date is None else f"<br>Since {status_date}"
-            hover_data.append([status.in_english, f"({status.in_swedish})", since])
+            hover_data.append([status.in_english, since])
 
         fig.add_trace(
             go.Choropleth(
