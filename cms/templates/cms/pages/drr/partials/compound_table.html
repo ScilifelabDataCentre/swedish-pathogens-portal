@@ -19,30 +19,28 @@ always carries the rows the table counts.
 
         <div id="drr-compound-table-intro" class="mt-3 text-sm text-pp-dark-grey">
             <p class="my-0">
-                One row per treated compound in this screen, with the summary scores the study
-                published for it. Each compound was tested at several doses; a row shows the dose
-                with the highest morphology score, and the infection rate and cell count measured
-                at that same dose.
+                Each row is one compound tested in this screen. Compounds were tested at several
+                doses, and each row shows the dose with the best morphology score, along with the
+                infection rate and cell count at that dose.
             </p>
             <ul class="mt-2 list-disc space-y-1 pl-5">
                 <li>
-                    A low infection rate with a low cell count can mean the cells died rather than
-                    that they were protected.
+                    If the infection rate and the cell count are both low, the compound may have
+                    killed the cells rather than protected them.
                 </li>
                 <li>
-                    "Not reported" is never a zero: the study scored only the compounds the primary
-                    screen carried forward.
+                    "Not reported" means the study didn't score that compound, not that it scored
+                    zero. Only compounds picked from the earlier primary screen were scored here.
                 </li>
                 <li>
-                    Two of the four scores requested are absent, and that is not a missing result:
-                    the cytopathic-effect (CPE) assay was not run on this cell line, and
-                    phospholipidosis is deferred.
+                    Cytopathic effect (CPE) and phospholipidosis aren't shown. The CPE assay was not
+                    run on this cell line, and phospholipidosis is not included yet.
                 </li>
                 <li>
-                    "Hits only" keeps compounds with a morphology score above
-                    {{ compound_table.hit_threshold }}, the study's own cut-off. No cut-off is preset
-                    for the infection rate: none is published for this cell line, and the paper's
-                    59.7 % belongs to the primary Vero E6 screen.
+                    "Hits only" shows compounds with a morphology score above
+                    {{ compound_table.hit_threshold }}, the cut-off the study uses. There is no
+                    preset filter for the infection rate, because the study didn't publish a cut-off
+                    for this cell line.
                 </li>
             </ul>
             <p class="mt-2 mb-0 text-xs">
@@ -68,50 +66,50 @@ always carries the rows the table counts.
                     <div>
                         <dt class="font-semibold text-pp-almost-black">Morphology score</dt>
                         <dd class="mt-1 font-medium text-pp-almost-black">
-                            Higher is better: the treated, infected cells look more like uninfected
-                            ones. The study counts a compound as a hit above
-                            {{ compound_table.hit_threshold }}.
+                            Higher is better. A high score means the treated, infected cells look
+                            more like uninfected ones. The study counts anything above
+                            {{ compound_table.hit_threshold }} as a hit.
                         </dd>
                         <dd class="mt-2">
-                            Each well's Cell Painting images are reduced to one profile of average
-                            feature values. For each compound and dose, two numbers are taken from
-                            those profiles: the mean prediction of a PLS-DA model trained to tell
-                            infected from uninfected control wells, and the Pearson correlation with
-                            the average profile of the uninfected controls. The score is the average
-                            of the two.
+                            The Cell Painting images of each well are summarised as one profile of
+                            average feature values. For each compound and dose, the study then
+                            takes two measures from those profiles: the mean prediction of a PLS-DA
+                            model trained to tell infected from uninfected control wells, and the
+                            Pearson correlation with the average profile of the uninfected controls.
+                            The score is the average of the two.
                         </dd>
                     </div>
                     <div>
                         <dt class="font-semibold text-pp-almost-black">Infection rate (%)</dt>
                         <dd class="mt-1 font-medium text-pp-almost-black">
-                            Lower is better: 100 % means as infected as untreated wells, and values
-                            above 100 % occur.
+                            Lower is better. 100 % means the cells are as infected as untreated
+                            ones, and some compounds go above 100 %.
                         </dd>
                         <dd class="mt-2">
-                            A cell counts as infected when its staining by the antibody against the
-                            viral nucleocapsid exceeds a threshold set on each plate from the
-                            uninfected controls (their mean plus three standard deviations). For each
-                            compound and dose, the median infection rate is expressed as a percentage
-                            of the infected DMSO control wells on the same plate, then averaged
-                            across plates.
+                            A cell counts as infected when its antibody staining for the viral
+                            nucleocapsid is above a threshold set on each plate from the uninfected
+                            controls (their mean plus three standard deviations). For each compound
+                            and dose, the median infection rate is expressed as a percentage of the
+                            infected DMSO control wells on the same plate, then averaged across
+                            plates.
                         </dd>
                     </div>
                     <div>
                         <dt class="font-semibold text-pp-almost-black">Cell count (%)</dt>
                         <dd class="mt-1 font-medium text-pp-almost-black">
-                            A low cell count means the dose killed cells, which can make a low
-                            infection rate look like protection.
+                            A low value means the dose killed cells. Check it before reading a low
+                            infection rate as protection.
                         </dd>
                         <dd class="mt-2">
-                            The number of cells, normalised the same way: 100 % is the cell count of
-                            the infected DMSO control wells.
+                            The number of cells, normalised the same way, so 100 % is the cell count
+                            of the infected DMSO control wells.
                         </dd>
                     </div>
                 </dl>
                 <p class="mt-4 mb-0 text-xs">
-                    Source: Asp et al., 2026, <span class="italic">iScience</span> 29, 116673 —
-                    methods, and the legend of Table S8 — with the authors' description of how the
-                    table was processed.
+                    Source: Asp et al., 2026, <span class="italic">iScience</span> 29, 116673
+                    (methods and the Table S8 legend), and the authors' notes on how the table was
+                    processed.
                 </p>
             </div>
         </details>

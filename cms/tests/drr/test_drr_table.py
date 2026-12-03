@@ -436,12 +436,13 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         """Criterion 3: the absent scores are explained in words, with the source."""
         self.write_table()
 
-        page = self.client.get(self.page.url)
+        page = self.collapse_space(self.client.get(self.page.url).content.decode())
 
-        self.assertContains(page, "was not run on this cell line")
-        self.assertContains(page, "phospholipidosis is deferred")
-        self.assertContains(page, "iScience")
-        self.assertContains(page, "Vero E6")
+        self.assertIn("was not run on this cell line", page)
+        self.assertIn("phospholipidosis is not included yet", page)
+        self.assertIn("iScience", page)
+        self.assertIn("because the study didn't publish a cut-off for this cell line", page)
+        self.assertNotIn("Vero E6", page)
 
     def test_the_swap_targets_exist_and_no_control_targets_the_form(self) -> None:
         """Pagination and controls swap into the content container, never the form."""
@@ -581,7 +582,9 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         opening = re.search(r'<details id="drr-score-methods"[^>]*>', html).group(0)
 
         self.assertNotRegex(opening, r"\sopen(?=[\s>=])")
-        self.assertLess(html.index("One row per treated compound"), html.index(opening))
+        self.assertLess(
+            html.index("Each row is one compound tested in this screen"), html.index(opening)
+        )
         self.assertLess(html.index(opening), html.index('id="data-table-drr-compounds-controls"'))
 
     def test_the_score_methods_explain_the_three_scores_in_order_and_cite_the_paper(
@@ -594,7 +597,7 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         terms = re.findall(r"<dt[^>]*>(.*?)</dt>", section)
 
         self.assertEqual(terms, ["Morphology score", "Infection rate (%)", "Cell count (%)"])
-        self.assertIn(f"a hit above {HIT_THRESHOLD}", section)
+        self.assertIn(f"above {HIT_THRESHOLD} as a hit", section)
         self.assertIn("iScience", section)
         self.assertIn("116673", section)
 
@@ -609,7 +612,7 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         page = self.collapse_space(self.client.get(self.page.url).content.decode())
 
         self.assertNotIn("open question", page)
-        self.assertIn(f"a morphology score above {HIT_THRESHOLD}, the study's own cut-off", page)
+        self.assertIn(f"a morphology score above {HIT_THRESHOLD}, the cut-off the study uses", page)
 
     def test_the_section_heading_outranks_the_collapsible_title(self) -> None:
         """'Compound scores' matches its sibling sections; the summary reads as a subheading."""
