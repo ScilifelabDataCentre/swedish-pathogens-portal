@@ -37,7 +37,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SECRET_KEY: ci-not-a-secret  # A test key, not a credential
+  # Test keys, not credentials
+  SECRET_KEY: ci-not-a-secret
+  MFA_SECRET_KEY: ci-not-a-mfa-secret
 
 jobs:
   test:
