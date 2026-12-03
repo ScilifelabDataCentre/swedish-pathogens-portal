@@ -59,7 +59,11 @@ class RequireMFASetupMiddleware:
         return self.get_response(request)
 
     def _get_protected_paths(self) -> tuple[str]:
-        """Return a tuple of paths that should be protected by MFA enforcement."""
+        """Return a tuple of paths that should be protected by MFA enforcement.
+
+        This includes the base URL for allauth, the Wagtail admin URL, and optionally
+        the Django admin URL if it is included in the project settings.
+        """
         protected_paths = (
             settings.ALLAUTH_BASE_URL,
             settings.WAGTAILADMIN_URL,
@@ -71,7 +75,20 @@ class RequireMFASetupMiddleware:
         return tuple(f"/{path.strip('/')}/" for path in protected_paths)
 
     def _get_exempted_paths(self) -> tuple[str]:
-        """Return a tuple of paths that should be exempted from MFA enforcement."""
+        """Return a tuple of paths that should be exempted from MFA enforcement.
+
+        This includes the MFA setup and management pages, logout pages, static files,
+        media files, and optionally the Django admin logout page if it is included in
+        the project settings. It also includes the Wagtail admin JavaScript catalog
+        and sprite URLs, as well as the Wagtail admin logout page.
+
+        NOTE: Other wagtail account management and django allauth email/password
+        management pages are not exempted, as they are not needed for MFA setup and
+        management, and allowing access to them without MFA could pose a security risk.
+        Verified emails are required for MFA setup, we have wagtail hooks in place
+        so that emails are automatically marked as verified as new users are only
+        created by the admins.
+        """
         exempted_paths = (
             reverse("mfa_index"),
             reverse("account_logout"),

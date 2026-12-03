@@ -249,14 +249,14 @@ class TestRequireMFASetupMiddleware(TestCase):
 
     def test_static_files_are_not_blocked(self):
         """Test static files are accessible without MFA."""
-        request = self.make_request(f"/{settings.STATIC_URL}css/example.css")
+        request = self.make_request(f"{settings.STATIC_URL}css/example.css")
         response = self.middleware(request)
 
         self.assertEqual(response.status_code, 200)
 
     def test_media_files_are_not_blocked(self):
         """Test media files are accessible without MFA."""
-        request = self.make_request(f"/{settings.MEDIA_URL}example.jpg")
+        request = self.make_request(f"{settings.MEDIA_URL}example.jpg")
         response = self.middleware(request)
 
         self.assertEqual(response.status_code, 200)
