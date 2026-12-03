@@ -13,6 +13,7 @@ the engine check is: ``django.contrib.postgres`` is in ``INSTALLED_APPS``, so
 no settings module in this project can run on another engine.
 """
 
+from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F401,F403
@@ -22,6 +23,11 @@ if DATABASES["default"]["ENGINE"] != "django.db.backends.postgresql":  # noqa: F
     raise ImproperlyConfigured(msg)
 
 DEBUG = False
+
+# Since test DB is deleted after the test run, we can just create a new
+# mfa secret key during runtime for tests as the key doesn't need to be
+# persisted. Tests just need a valid key to do the defined checks.
+MFA_SECRET_KEY = [Fernet.generate_key().decode()]
 
 MEDIA_ROOT = BASE_DIR / "media" / "test"  # noqa: F405
 MEDIA_URL = "/media/test/"

@@ -15,7 +15,6 @@ from pathlib import Path
 
 import environ
 import structlog
-from cryptography.fernet import Fernet
 
 from core.log_processors import drop_successful_health_checks
 
@@ -68,10 +67,7 @@ MFA_REAUTHENTICATION_REQUIRED = True
 # Fernet.generate_key(). Though typically it will contain a single key, reading it
 # as list allows for multiple keys to be provided as a comma-separated list in the
 # .env file for key rotation.
-#
-# The MFA_SECRET_KEY is required in production, but for test and dev environments,
-# a new key is generated for each run to avoid depending on an environment variable.
-MFA_SECRET_KEY = [Fernet.generate_key().decode()]
+MFA_SECRET_KEY = env.list("MFA_SECRET_KEY")
 
 # This setting is not an official allauth setting, but it is used in the
 # `RequireMFASetupMiddleware` to determine whether MFA enforcement is enabled.
