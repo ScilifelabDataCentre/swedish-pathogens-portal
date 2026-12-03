@@ -558,3 +558,58 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
 
         self.assertIn("[&_thead_tr]:normal-case", wrapper)
         self.assertEqual(headers[2], "Dose (µM)")
+
+    @staticmethod
+    def collapse_space(html: str) -> str:
+        """Collapse the template's line breaks and indentation to single spaces."""
+        return " ".join(html.split())
+
+    def score_methods(self, html: str) -> str:
+        """Return the score-methods section, whitespace collapsed."""
+        match = re.search(r'<details id="drr-score-methods".*?</details>', html, re.DOTALL)
+        self.assertIsNotNone(match, "no score-methods section")
+        return self.collapse_space(match.group(0))
+
+    def test_the_score_methods_sit_closed_between_the_introduction_and_the_controls(
+        self,
+    ) -> None:
+        """FREYA-3207 criterion 1: a closed section after the introduction, before the controls."""
+        self.write_table()
+
+        html = self.client.get(self.page.url).content.decode()
+        self.assertIn("How the scores are calculated", self.score_methods(html))
+        opening = re.search(r'<details id="drr-score-methods"[^>]*>', html).group(0)
+
+        self.assertNotRegex(opening, r"\sopen(?=[\s>=])")
+        self.assertLess(html.index("One row per treated compound"), html.index(opening))
+        self.assertLess(html.index(opening), html.index('id="data-table-drr-compounds-controls"'))
+
+    def test_the_score_methods_explain_the_three_scores_in_order_and_cite_the_paper(
+        self,
+    ) -> None:
+        """Morphology score, then infection rate, then cell count, with the paper as source."""
+        self.write_table()
+
+        section = self.score_methods(self.client.get(self.page.url).content.decode())
+        positions = [
+            section.index(term)
+            for term in ("Morphology score.", "Infection rate (%).", "Cell count (%).")
+        ]
+
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(f"a hit above {HIT_THRESHOLD}", section)
+        self.assertIn("iScience", section)
+        self.assertIn("116673", section)
+
+    def test_no_table_means_no_score_methods(self) -> None:
+        """Without table.parquet the section does not render either."""
+        self.assertNotContains(self.client.get(self.page.url), "drr-score-methods")
+
+    def test_the_introduction_no_longer_calls_the_thresholds_an_open_question(self) -> None:
+        """FREYA-3207 criterion 3: the group agreed Table S8's threshold on 20 November."""
+        self.write_table()
+
+        page = self.collapse_space(self.client.get(self.page.url).content.decode())
+
+        self.assertNotIn("open question", page)
+        self.assertIn(f"a morphology score above {HIT_THRESHOLD}.", page)

@@ -35,12 +35,57 @@ always carries the rows the table counts.
             </p>
             <p>
                 "Hits only" applies Table S8's own threshold, a morphology score above
-                {{ compound_table.hit_threshold }}; the thresholds to filter at are still an open
-                question to the research group. No threshold is preset for the infection rate:
+                {{ compound_table.hit_threshold }}. No threshold is preset for the infection rate:
                 none is published for this cell line, and the 59.7 % cut-off in the paper belongs
                 to the primary Vero E6 screen.
             </p>
         </div>
+
+        <details id="drr-score-methods"
+            class="group bg-white my-6 rounded-lg border border-pp-pale-grey/30 shadow-sm overflow-hidden transition-all duration-300">
+            <summary
+                class="p-4 font-bold text-lg cursor-pointer flex items-center justify-between list-none hover:bg-pp-pale-grey/10 transition-colors">
+                How the scores are calculated
+                <span class="transition-transform duration-300 group-open:rotate-180">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24"
+                        stroke="currentColor" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                    </svg>
+                </span>
+            </summary>
+            <div class="border-t border-pp-pale-grey/20 p-4 space-y-2 text-sm text-pp-dark-grey">
+                <p>
+                    <span class="italic">Morphology score.</span> Each well's Cell Painting images
+                    are reduced to one profile of average feature values. For each compound and
+                    dose, two numbers are taken from those profiles: the mean prediction of a
+                    PLS-DA model trained to tell infected from uninfected control wells, and the
+                    Pearson correlation with the average profile of the uninfected controls. The
+                    morphology score is the average of the two, so a higher score means the
+                    treated, infected cells look more like uninfected ones. Table S8 calls a
+                    compound a hit above {{ compound_table.hit_threshold }}.
+                </p>
+                <p>
+                    <span class="italic">Infection rate (%).</span> A cell counts as infected when
+                    its staining by the antibody against the viral nucleocapsid exceeds a
+                    threshold set on each plate from the uninfected controls (their mean plus
+                    three standard deviations). For each compound and dose, the median infection
+                    rate is expressed as a percentage of the infected DMSO control wells on the
+                    same plate, then averaged across plates. 100 % means as infected as untreated
+                    wells; lower is better, and values above 100 % occur.
+                </p>
+                <p>
+                    <span class="italic">Cell count (%).</span> The number of cells, normalised
+                    the same way: 100 % is the cell count of the infected DMSO control wells. A low
+                    cell count means the dose killed cells, which can make a low infection rate
+                    look like protection.
+                </p>
+                <p>
+                    Source: Asp et al., 2026, <span class="italic">iScience</span> 29, 116673 —
+                    methods, and the legend of Table S8 — with the authors' description of how the
+                    table was processed.
+                </p>
+            </div>
+        </details>
 
         <form id="data-table-{{ t.table_id }}-controls"
               method="get"
