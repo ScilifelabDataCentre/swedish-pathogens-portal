@@ -26,6 +26,10 @@
     }
     #authenticate-wrapper h1 {
         font-size: 1.5rem;
+        margin-bottom: 1rem;
+    }
+    #authenticate-wrapper p.info {
+        margin-bottom: 1.5rem;
     }
     .w-field > * + *,
     .w-field__wrapper > * + * {
@@ -53,10 +57,14 @@
             {% endif %}
 
             <h1>Multi-Factor Authentication</h1>
+            <p class="info">
+                Enter the code from your authenticator app. If you lost access to your
+                authenticator app, use your recovery code.
+            </p>
 
             <form method="post" action="{% url 'mfa_authenticate' %}" novalidate>
                 {% csrf_token %}
-                {% formattedfield form.code label_text="Enter the code from your authenticator app to complete the login process" %}
+                {% formattedfield form.code label_text="Authentication code" %}
                 <button type="submit" class="button w-mt-4">Authenticate</button>
             </form>
 
