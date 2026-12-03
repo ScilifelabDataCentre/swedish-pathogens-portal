@@ -591,12 +591,9 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         self.write_table()
 
         section = self.score_methods(self.client.get(self.page.url).content.decode())
-        positions = [
-            section.index(term)
-            for term in ("Morphology score.", "Infection rate (%).", "Cell count (%).")
-        ]
+        terms = re.findall(r"<dt[^>]*>(.*?)</dt>", section)
 
-        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(terms, ["Morphology score", "Infection rate (%)", "Cell count (%)"])
         self.assertIn(f"a hit above {HIT_THRESHOLD}", section)
         self.assertIn("iScience", section)
         self.assertIn("116673", section)
@@ -612,4 +609,30 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         page = self.collapse_space(self.client.get(self.page.url).content.decode())
 
         self.assertNotIn("open question", page)
-        self.assertIn(f"a morphology score above {HIT_THRESHOLD}.", page)
+        self.assertIn(f"a morphology score above {HIT_THRESHOLD}, the study's own cut-off", page)
+
+    def test_the_section_heading_outranks_the_collapsible_title(self) -> None:
+        """'Compound scores' matches its sibling sections; the summary reads as a subheading."""
+        self.write_table()
+
+        html = self.client.get(self.page.url).content.decode()
+        heading = re.search(r'<h2 id="drr-compound-table-heading"[^>]*>', html).group(0)
+        summary = re.search(r"<summary\s[^>]*>", self.score_methods(html)).group(0)
+
+        self.assertIn('class="text-2xl"', heading)
+        self.assertIn("text-sm", summary)
+
+    def test_the_introduction_names_table_s8_only_in_its_citation(self) -> None:
+        """The prose speaks of the study; the paper's table is named once, as the source."""
+        self.write_table()
+
+        html = self.client.get(self.page.url).content.decode()
+        intro = re.search(
+            r'<div id="drr-compound-table-intro".*?(?=<details id="drr-score-methods")',
+            html,
+            re.DOTALL,
+        ).group(0)
+        intro = self.collapse_space(intro)
+
+        self.assertEqual(intro.count("Table S8"), 1)
+        self.assertIn("iScience</span> 29, 116673, Table S8 (CC BY 4.0)", intro)
