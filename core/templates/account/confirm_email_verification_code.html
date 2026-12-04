@@ -1,0 +1,94 @@
+{% extends "wagtailadmin/admin_base.html" %}
+{% load wagtailadmin_tags %}
+
+{% comment %}
+    This template is used to override django allauth's email verification code template.
+    It just extends wagtailadmin's admin_base template to keep the same layout and styling.
+    Modified the `block furniture` to display the email verification form. Kept the `block js`
+    empty to avoid loading wagtailadmin's js which is not needed for this template.
+
+    Django allauth email verification code template source code:
+    https://github.com/pennersr/django-allauth/blob/master/allauth/templates/account/confirm_email_verification_code.html
+
+    Wagtailadmin admin_base template source code:
+    https://github.com/wagtail/wagtail/blob/main/wagtail/admin/templates/wagtailadmin/admin_base.html
+{% endcomment %}
+
+{% block titletag %}Verify Email{% endblock %}
+{% block bodyclass %}login{% endblock %}
+{% block js %}{% endblock %}
+
+{% block extra_css %}
+<style>
+    #verify-email-wrapper .messages ul {
+        opacity: 1 !important;
+        position: static !important;
+    }
+    #verify-email-wrapper h1 {
+        margin-bottom: 0.25rem;
+    }
+    #verify-email-wrapper .subtext {
+        margin-bottom: 1.5rem;
+        text-align: center;
+    }
+    #verify-email-wrapper .button {
+        text-align: center;
+    }
+    .w-field > * + *,
+    .w-field__wrapper > * + * {
+        margin-top: 0.75rem !important;
+    }
+</style>
+{% endblock  %}
+
+{% block furniture %}
+    <main class="content-wrapper" id="main">
+        <div id="verify-email-wrapper">
+
+            {% if messages or form.non_field_errors %}
+                <div class="messages" role="status">
+                    <ul>
+                        {% if form.non_field_errors %}
+                            {% for error in form.non_field_errors %}
+                                <li class="error">{{ error }}</li>
+                            {% endfor %}
+                        {% endif %}
+                        {% for message in messages %}
+                            <li class="{{ message.tags }}">{{ message }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+
+            <h1>Verify Email</h1>
+            <p class="subtext">Please enter the verification code sent to your email {{ email }}</p>
+
+            <form action="{% url 'account_email_verification_sent' %}" method="post" novalidate>
+                {% csrf_token %}
+                {{ redirect_field }}
+
+                {% formattedfield verify_form.code label_text="Enter your verification code" %}
+
+                <div class="form-actions">
+                    <button type="submit" class="button">Confirm</button>
+                </div>
+            </form>
+
+            {% if can_resend %}
+            <form action="{% url 'account_email_verification_sent' %}" method="post" class="w-mt-4">
+                {% csrf_token %}
+                {{ redirect_field }}
+                <input type="hidden" name="action" value="resend">
+                <button type="submit" class="button">Resend Code</button>
+            </form>
+            {% endif %}
+
+            {% if cancel_url %}
+            <a href="{{ cancel_url }}" class="button w-mt-4">Cancel</a>
+            {% else %}
+            <form action="{% url 'account_logout' %}" method="post" class="w-mt-4">
+                {% csrf_token %}
+                <button type="submit" class="button">Cancel</button>
+            </form>
+            {% endif %}
+{% endblock %}
