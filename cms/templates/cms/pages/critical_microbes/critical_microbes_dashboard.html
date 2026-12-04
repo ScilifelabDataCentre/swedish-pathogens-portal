@@ -18,6 +18,8 @@
     {% endif %}
 </p>
 
+{% include "cms/components/dashboard_tabs.html" with tabs=page.navigation_tabs %}
+
 {% if page.show_toc %}
     {% content_with_toc page.critical_microbes_content %}
 {% else %}

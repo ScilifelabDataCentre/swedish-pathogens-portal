@@ -1,0 +1,26 @@
+{% comment %}
+    Tab bar for a dashboard with tabs as separate pages. 
+    The current tab is shown as text, the others as links.
+
+    Usage:
+        {% include "cms/components/dashboard_tabs.html" with tabs=page.navigation_tabs %}
+
+    "tabs" is a list of {"title": ..., "url": ...}.
+{% endcomment %}
+{% if tabs %}
+<nav aria-label="Dashboard tabs">
+    <span class="block text-lg font-medium lg:hidden">Page Navigation</span>
+    <div class="my-5 flex justify-center border-b font-medium max-lg:flex-col max-lg:pb-4
+    lg:border-b-pp-dark-blue lg:*:mx-4 *:rounded-t-lg *:px-5 *:pb-1 *:pt-2 *:text-pp-dark-blue *:no-underline">
+        {% for tab in tabs %}
+            {% if page.url == tab.url %}
+            <span aria-current="page" class="border max-lg:rounded-lg lg:border-b-0 lg:font-normal lg:shadow-[0_4px_white]">
+                {{ tab.title }}
+            </span>
+            {% else %}
+            <a class="hover:bg-gray-200" href="{{ tab.url }}">{{ tab.title }}</a>
+            {% endif %}
+        {% endfor %}
+    </div>
+</nav>
+{% endif %}

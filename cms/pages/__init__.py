@@ -5,6 +5,7 @@ from .basic_page import BasicPage
 from .catalogue import CataloguePage
 from .contact import ContactPage
 from .critical_microbes_dashboard import CriticalMicrobesDashboardPage
+from .critical_microbes_dashboard_subpage import CriticalMicrobesDashboardSubPage
 from .dashboard import DashboardEbiPathogen, DashboardPage, DashboardTopic
 from .dashboard_index import DashboardIndexPage
 from .drr_dataset import DrrDatasetPage
@@ -35,6 +36,7 @@ __all__ = [
     "CataloguePage",
     "ContactPage",
     "CriticalMicrobesDashboardPage",
+    "CriticalMicrobesDashboardSubPage",
     "DashboardEbiPathogen",
     "DashboardIndexPage",
     "DashboardPage",

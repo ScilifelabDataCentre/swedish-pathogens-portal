@@ -1,10 +1,8 @@
 """Wagtail page for the Critical Microbes dashboard."""
 
-from dataclasses import dataclass
-from typing import Any
-
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
+from django.utils.functional import cached_property
 from wagtail.admin.panels import FieldPanel
 from wagtail.blocks import RichTextBlock, StaticBlock
 from wagtail.contrib.routable_page.models import RoutablePageMixin, path
@@ -20,41 +18,28 @@ from cms.blocks import (
     StaticFigureBlock,
 )
 from cms.pages.dashboard import DashboardPage
-from cms.services.data_table import get_table_context
-from dashboard_visualisation.critical_microbes.available_datasets import (
-    select_datasets,
-    table_rows,
-)
-from dashboard_visualisation.critical_microbes.constants import AVAILABLE_DATASETS_HEADERS
-
-
-@dataclass(frozen=True)
-class AvailableDatasetsTable:
-    """The available datasets table and its filter checkboxes, for the template."""
-
-    table: dict[str, Any]  # From get_table_context; the shared partial reads it as "t".
-    categories: list[str]
-    providers: list[str]
-    selected_categories: list[str]
-    selected_providers: list[str]
+from cms.services.critical_microbes import available_datasets_context
 
 
 class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
-    """Wagtail page for the Critical Microbes dashboard.
+    """Wagtail page for the Critical Microbes dashboard "Overview" tab.
 
     Sub-classed from DashboardPage to inherit the card fields, keywords, related topics and
     the dashboard data. It has its own 'critical_microbes_content' StreamField, which adds
-    the Critical Microbes key numbers and available datasets table to the standard dashboard
-    blocks. The 'content' field from the parent class is not used.
+    the Critical Microbes key numbers to the standard dashboard blocks. The 'content' field
+    from the parent class is not used.
+
+    The other tabs are CriticalMicrobesDashboardSubPage children. The available datasets
+    table is shown on one of them, but its HTMX route stays on this page.
 
     Attributes:
         critical_microbes_content (StreamField): Main content of the page: text, figures,
-            alerts, the key numbers and the available datasets table.
+            alerts and the key numbers.
     """
 
     template = "cms/pages/critical_microbes/critical_microbes_dashboard.html"
     parent_page_types = ["cms.DashboardIndexPage"]
-    subpage_types = []
+    subpage_types = ["cms.CriticalMicrobesDashboardSubPage"]
     max_count = 1
 
     critical_microbes_content = StreamField(
@@ -76,19 +61,9 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
                     template="cms/pages/critical_microbes/partials/key_numbers.html",
                 ),
             ),
-            (
-                "available_datasets",
-                StaticBlock(
-                    admin_text=(
-                        "Shows the searchable table of available datasets, "
-                        "from the uploaded available datasets CSV."
-                    ),
-                    template="cms/pages/critical_microbes/partials/available_datasets.html",
-                ),
-            ),
         ],
         blank=False,
-        block_counts={"key_numbers": {"max_num": 1}, "available_datasets": {"max_num": 1}},
+        block_counts={"key_numbers": {"max_num": 1}},
     )
 
     search_fields = DashboardPage.search_fields + [
@@ -100,7 +75,7 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
     content_panels = DashboardPage.content_panels[:-1] + [
         FieldPanel(
             "critical_microbes_content",
-            help_text="Main content: text, key numbers, datasets table, figures, and alerts.",
+            help_text="Main content: text, key numbers, figures, and alerts.",
         ),
     ]
 
@@ -109,11 +84,19 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
 
         verbose_name = "Critical Microbes Dashboard"
 
-    def get_context(self, request: HttpRequest) -> dict[str, Any]:
-        """Add the available datasets table to the dashboard context."""
-        context = super().get_context(request)
-        context["available_datasets"] = self._available_datasets_context(request)
-        return context
+    @cached_property
+    def navigation_tabs(self) -> list[dict[str, str]]:
+        """Return the tabs: this page as "Overview", then the live subpages by navigation_order."""
+        tabs = [{"title": "Overview", "url": self.url}]
+        children = self.get_children().live().specific()
+        for child in sorted(children, key=lambda child: (child.navigation_order, child.title)):
+            tabs.append({"title": child.title, "url": child.url})
+        return tabs
+
+    @property
+    def available_datasets_table_url(self) -> str:
+        """Return the URL of the available datasets table route below."""
+        return (self.url or "") + self.reverse_subpage("available_datasets_table")
 
     @path("datasets/", name="available_datasets_table")
     def available_datasets_table(self, request: HttpRequest) -> HttpResponse:
@@ -122,44 +105,15 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
         Raises:
             Http404: If no available_datasets.csv has been uploaded.
         """
-        available_datasets = self._available_datasets_context(request)
+        available_datasets = available_datasets_context(
+            request=request,
+            dashboard_data=self.dashboard_data,
+            table_url=self.available_datasets_table_url,
+        )
         if available_datasets is None:
             raise Http404("No available datasets information has been uploaded")
         return render(
             request,
             "cms/components/data_table_content.html",
             {"t": available_datasets.table},
-        )
-
-    def _available_datasets_context(self, request: HttpRequest) -> AvailableDatasetsTable | None:
-        """Build the table. Return None if no available datasets CSV has been uploaded.
-
-        Search and pagination are handled by get_table_context.
-        Category and provider filters are handled by select_datasets.
-        """
-        upload = self.dashboard_data
-        rows = upload.data.get("critical_microbes_available_datasets", []) if upload else []
-        if not rows:
-            return None
-
-        selected_categories = request.GET.getlist("category")
-        selected_providers = request.GET.getlist("provider")
-        selected_rows = select_datasets(
-            rows=rows, categories=selected_categories, providers=selected_providers
-        )
-        table = get_table_context(
-            request=request,
-            rows=table_rows(selected_rows),
-            headers=list(AVAILABLE_DATASETS_HEADERS),
-            caption="",
-            table_url=(self.url or "") + self.reverse_subpage("available_datasets_table"),
-            table_id="available-datasets",
-        )
-
-        return AvailableDatasetsTable(
-            table=table,
-            categories=sorted({row["Category"] for row in rows} - {""}),
-            providers=sorted({row["Provider"] for row in rows} - {""}),
-            selected_categories=selected_categories,
-            selected_providers=selected_providers,
         )

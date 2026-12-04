@@ -1,18 +1,15 @@
-"""Available datasets table for the Critical Microbes dashboard.
+"""Read the Critical Microbes available datasets and variables files.
 
-Built from the files ``available_datasets.csv`` and ``variables.csv`` in the researchers
+The files ``available_datasets.csv`` and ``variables.csv`` come from the researchers'
 uploaded zip file.
 """
 
 from typing import Any, TypedDict
 
 import polars as pl
-from django.template.loader import render_to_string
-from django.utils.safestring import SafeString
 
 from dashboard_visualisation.critical_microbes.constants import (
     AVAILABLE_DATASETS_COLUMNS,
-    AVAILABLE_DATASETS_HEADERS,
     VARIABLES_COLUMNS,
 )
 from dashboard_visualisation.utils.uploads import SourceFile, read_csv_dataframe
@@ -59,44 +56,3 @@ def read_available_datasets(
         # Shown with consistent spacing, e.g. "1997,1998 - 2001" as "1997, 1998-2001".
         row["Year coverage"] = row["Year coverage"].replace(" ", "").replace(",", ", ")
     return rows
-
-
-def select_datasets(
-    rows: list[dict[str, Any]], categories: list[str], providers: list[str]
-) -> list[dict[str, Any]]:
-    """Keep only the rows in the ticked categories and providers. Nothing ticked keeps all."""
-    selected = rows
-    if categories:
-        selected = [row for row in selected if row["Category"] in categories]
-    if providers:
-        selected = [row for row in selected if row["Provider"] in providers]
-    return selected
-
-
-def table_rows(rows: list[dict[str, Any]]) -> list[list[str]]:
-    """Return display cells in column order.
-
-    The "Variables" cell is a button opening a modal listing them.
-    The modal's text is part of the cell, so the table search also matches variables.
-    """
-    table: list[list[str]] = []
-    for row in rows:
-        cells = []
-        for column in AVAILABLE_DATASETS_HEADERS:
-            if column == "Variables":
-                modal_html = _variables_modal(
-                    dataset=row["Dataset / register"], variables=row[column]
-                )
-                cells.append(modal_html)
-            else:
-                cells.append(row[column])
-        table.append(cells)
-    return table
-
-
-def _variables_modal(dataset: str, variables: list[VariableRow]) -> SafeString:
-    """Return the HTML for the variable count button and its modal, or "N/A" if no variables."""
-    return render_to_string(
-        template_name="cms/pages/critical_microbes/partials/variables_modal.html",
-        context={"dataset": dataset, "variables": variables},
-    )
