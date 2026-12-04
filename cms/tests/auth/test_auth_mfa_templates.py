@@ -156,6 +156,7 @@ class TestMfaTotpDeactivateFormTemplate(TestCase):
         self.assertTemplateUsed(response, "mfa/totp/deactivate_form.html")
 
 
+@override_settings(ACCOUNT_EMAIL_VERIFICATION="optional")
 class TestMfaAuthenticateTemplate(TestCase):
     """Test custom django-allauth MFA authenticate template."""
 
