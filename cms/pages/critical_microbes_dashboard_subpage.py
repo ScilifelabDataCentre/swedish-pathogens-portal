@@ -86,15 +86,23 @@ class CriticalMicrobesDashboardSubPage(Page):
         """Return the dashboard page this tab belongs to."""
         return self.get_parent().specific
 
-    @property
+    @cached_property
     def dashboard_data(self) -> DashboardData | None:
-        """Return the parent's dashboard data."""
-        return self.parent.dashboard_data
+        """Return the parent's dashboard data.
+
+        We defer loading the JSON as most tabs only need the "Data last updated" date.
+        So we only load when actually needed, e.g. by the available datasets table.
+        """
+        # Imported here to avoid a circular import.
+        from cms.snippets.dashboard_data import DashboardData
+
+        return DashboardData.objects.defer("data").filter(dashboard_slug=self.parent.slug).first()
 
     @property
     def dashboard_data_updated_at(self) -> date | None:
-        """Return the parent's "Data last updated" date."""
-        return self.parent.dashboard_data_updated_at
+        """Return the "Data last updated" date, falling back to the parent's."""
+        data_date = getattr(self.dashboard_data, "data_updated_at", None)
+        return data_date or self.parent.dashboard_data_updated_at
 
     def get_data_status_display(self) -> str:
         """Return the parent's data status label."""
