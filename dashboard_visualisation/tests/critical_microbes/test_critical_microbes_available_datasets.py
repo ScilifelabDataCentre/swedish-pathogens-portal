@@ -51,17 +51,23 @@ class TestReadAvailableDatasets(SimpleTestCase):
 class TestSelectDatasets(SimpleTestCase):
     """Test the select_datasets function."""
 
-    def test_filters_by_category_and_provider(self) -> None:
-        """Each filter, and both together."""
+    def test_filters_by_categories_and_providers(self) -> None:
+        """Each filter, several ticked values, both together, and nothing ticked."""
         rows = read_available_datasets(datasets_file=SAMPLE_CSV, variables_file=VARIABLES_CSV)
         cases = {
-            "category": ({"category": "Category 1"}, ["Example register A", "Example register B"]),
-            "provider": ({"provider": "Provider A"}, ["Example register A", "Example register C"]),
-            "both": ({"category": "Category 2", "provider": "Provider A"}, ["Example register C"]),
+            "category": (["Category 1"], [], ["Example register A", "Example register B"]),
+            "provider": ([], ["Provider A"], ["Example register A", "Example register C"]),
+            "two categories": (
+                ["Category 1", "Category 3"],
+                [],
+                ["Example register A", "Example register B", "Example register E"],
+            ),
+            "both": (["Category 2"], ["Provider A"], ["Example register C"]),
+            "nothing ticked": ([], [], [f"Example register {letter}" for letter in "ABCDE"]),
         }
-        for name, (params, expected) in cases.items():
+        for name, (categories, providers, expected) in cases.items():
             with self.subTest(name):
-                selected = select_datasets(rows=rows, params=params)
+                selected = select_datasets(rows=rows, categories=categories, providers=providers)
                 self.assertEqual([row["Dataset / register"] for row in selected], expected)
 
 
@@ -75,9 +81,9 @@ class TestTableRows(SimpleTestCase):
         self.cells = [row_cells[column] for row_cells in table_rows(rows)]
 
     def test_variables_cell_opens_modal_listing_them(self) -> None:
-        """The "View N" button is followed by a modal with the dataset's variables."""
+        """The variable count button is followed by a modal with the dataset's variables."""
         self.assertIn(
-            'aria-label="Show the 2 variables of Example register A">View 2</button>',
+            'aria-label="Show the 2 variables of Example register A">2</button>',
             self.cells[0],
         )
         self.assertIn('<dialog class="modal">', self.cells[0])

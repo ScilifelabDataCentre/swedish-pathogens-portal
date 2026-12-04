@@ -4,7 +4,6 @@ Built from the files ``available_datasets.csv`` and ``variables.csv`` in the res
 uploaded zip file.
 """
 
-from collections.abc import Mapping
 from typing import Any, TypedDict
 
 import polars as pl
@@ -62,16 +61,15 @@ def read_available_datasets(
     return rows
 
 
-def select_datasets(rows: list[dict[str, Any]], params: Mapping[str, str]) -> list[dict[str, Any]]:
-    """Keep only the rows matching the chosen category and provider."""
-    category = params.get("category", "")
-    provider = params.get("provider", "")
-
+def select_datasets(
+    rows: list[dict[str, Any]], categories: list[str], providers: list[str]
+) -> list[dict[str, Any]]:
+    """Keep only the rows in the ticked categories and providers. Nothing ticked keeps all."""
     selected = rows
-    if category:
-        selected = [row for row in selected if row["Category"] == category]
-    if provider:
-        selected = [row for row in selected if row["Provider"] == provider]
+    if categories:
+        selected = [row for row in selected if row["Category"] in categories]
+    if providers:
+        selected = [row for row in selected if row["Provider"] in providers]
     return selected
 
 
@@ -97,7 +95,7 @@ def table_rows(rows: list[dict[str, Any]]) -> list[list[str]]:
 
 
 def _variables_modal(dataset: str, variables: list[VariableRow]) -> SafeString:
-    """Return the HTML for the "View N" button and the modal it opens, or "N/A" if no variables."""
+    """Return the HTML for the variable count button and its modal, or "N/A" if no variables."""
     return render_to_string(
         template_name="cms/pages/critical_microbes/partials/variables_modal.html",
         context={"dataset": dataset, "variables": variables},

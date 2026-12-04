@@ -81,7 +81,7 @@ class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
         response = self.client.get(self.page.url)
 
         self.assertContains(response, "Example register A")
-        self.assertContains(response, '<option value="Provider C"')
+        self.assertContains(response, 'name="provider" value="Provider C"')
         self.assertContains(response, "<td>example_date</td>")
         self.assertNotContains(response, "Available datasets are currently unavailable.")
 

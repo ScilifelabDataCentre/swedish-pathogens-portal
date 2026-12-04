@@ -30,13 +30,13 @@ from dashboard_visualisation.critical_microbes.constants import AVAILABLE_DATASE
 
 @dataclass(frozen=True)
 class AvailableDatasetsTable:
-    """The available datasets table and its filter dropdowns, for the template."""
+    """The available datasets table and its filter checkboxes, for the template."""
 
     table: dict[str, Any]  # From get_table_context; the shared partial reads it as "t".
     categories: list[str]
     providers: list[str]
-    selected_category: str
-    selected_provider: str
+    selected_categories: list[str]
+    selected_providers: list[str]
 
 
 class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
@@ -142,10 +142,14 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
         if not rows:
             return None
 
-        params = request.GET
+        selected_categories = request.GET.getlist("category")
+        selected_providers = request.GET.getlist("provider")
+        selected_rows = select_datasets(
+            rows=rows, categories=selected_categories, providers=selected_providers
+        )
         table = get_table_context(
             request=request,
-            rows=table_rows(select_datasets(rows=rows, params=params)),
+            rows=table_rows(selected_rows),
             headers=list(AVAILABLE_DATASETS_HEADERS),
             caption="",
             table_url=(self.url or "") + self.reverse_subpage("available_datasets_table"),
@@ -156,6 +160,6 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
             table=table,
             categories=sorted({row["Category"] for row in rows} - {""}),
             providers=sorted({row["Provider"] for row in rows} - {""}),
-            selected_category=params.get("category", ""),
-            selected_provider=params.get("provider", ""),
+            selected_categories=selected_categories,
+            selected_providers=selected_providers,
         )

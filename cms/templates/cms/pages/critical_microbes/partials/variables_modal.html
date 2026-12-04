@@ -1,11 +1,11 @@
 {% comment %}
-    Each table row has a "View X" button, where X is the number of variables.
+    Each table row has a button showing the number of variables.
     On click, a modal opens, showing all the variables for that dataset (aka that row).
     "N/A" if the dataset has no variables.
 {% endcomment %}
 {% if variables %}
 <button type="button" class="btn btn-xs btn-outline" onclick="this.nextElementSibling.showModal()"
-        aria-label="Show the {{ variables|length }} variable{{ variables|length|pluralize }} of {{ dataset }}">View {{ variables|length }}</button>
+        aria-label="Show the {{ variables|length }} variable{{ variables|length|pluralize }} of {{ dataset }}">{{ variables|length }}</button>
 <dialog class="modal">
     <div class="modal-box max-w-4xl">
         <form method="dialog">

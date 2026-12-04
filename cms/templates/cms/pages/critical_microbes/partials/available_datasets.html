@@ -7,65 +7,61 @@
 {% if available_datasets %}
 {% with t=available_datasets.table %}
 <section class="my-6">
-    <div id="data-table-{{ t.table_id }}-controls"
-         class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    {% comment %} Any change inside the controls bubbles up to this div's hx-get, which sends all their values. {% endcomment %}
+    <div id="data-table-{{ t.table_id }}-controls" class="flex flex-col gap-4"
+         hx-get="{{ t.table_url }}" hx-trigger="input delay:300ms, search"
+         hx-target="#data-table-{{ t.table_id }}-content"
+         hx-include="this"
+         hx-indicator="#data-table-{{ t.table_id }}-loading">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label class="flex flex-1 flex-col gap-1">
+                <span class="font-medium">Search</span>
+                <input type="search" name="search" value="{{ t.search }}" placeholder="Search by dataset, provider, variable name or description…" autocomplete="off"
+                       class="input w-full">
+            </label>
 
-        <label class="form-control">
-            <span class="label-text text-xs">Search</span>
-            <input type="search" name="search" value="{{ t.search }}" placeholder="Search…" autocomplete="off"
-                   class="input input-sm input-bordered"
-                   hx-get="{{ t.table_url }}" hx-trigger="input changed delay:300ms, search"
-                   hx-target="#data-table-{{ t.table_id }}-content"
-                   hx-include="#data-table-{{ t.table_id }}-controls"
-                   hx-indicator="#data-table-{{ t.table_id }}-loading">
-        </label>
+            <label class="flex flex-col gap-1">
+                <span class="font-medium">Rows per page</span>
+                <select name="per_page" class="select">
+                    {% for option in t.per_page_options %}
+                        <option value="{{ option }}" {% if option == t.per_page %}selected{% endif %}>{{ option }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+        </div>
 
-        <label class="form-control">
-            <span class="label-text text-xs">Category</span>
-            <select name="category" class="select select-sm select-bordered"
-                    hx-get="{{ t.table_url }}" hx-trigger="change"
-                    hx-target="#data-table-{{ t.table_id }}-content"
-                    hx-include="#data-table-{{ t.table_id }}-controls"
-                    hx-indicator="#data-table-{{ t.table_id }}-loading">
-                <option value="">All</option>
-                {% for category in available_datasets.categories %}
-                    <option value="{{ category }}" {% if category == available_datasets.selected_category %}selected{% endif %}>{{ category }}</option>
-                {% endfor %}
-            </select>
-        </label>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div role="group" aria-labelledby="category-filter-title"
+                 class="overflow-hidden rounded-lg border border-base-300 bg-white">
+                <div id="category-filter-title" class="bg-gray-200/50 px-4 py-1.5 font-medium">Category</div>
+                <div class="flex flex-wrap gap-x-4 px-4 py-2">
+                    {% for category in available_datasets.categories %}
+                    <label class="label">
+                        <input type="checkbox" name="category" value="{{ category }}"
+                               class="checkbox checkbox-primary checkbox-xs"
+                               {% if category in available_datasets.selected_categories %}checked{% endif %}>
+                        {{ category }}
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
 
-        <label class="form-control">
-            <span class="label-text text-xs">Provider</span>
-            <select name="provider" class="select select-sm select-bordered"
-                    hx-get="{{ t.table_url }}" hx-trigger="change"
-                    hx-target="#data-table-{{ t.table_id }}-content"
-                    hx-include="#data-table-{{ t.table_id }}-controls"
-                    hx-indicator="#data-table-{{ t.table_id }}-loading">
-                <option value="">All</option>
-                {% for provider in available_datasets.providers %}
-                    <option value="{{ provider }}" {% if provider == available_datasets.selected_provider %}selected{% endif %}>{{ provider }}</option>
-                {% endfor %}
-            </select>
-        </label>
-
-        <label class="form-control">
-            <span class="label-text text-xs">Rows per page</span>
-            <select name="per_page" class="select select-sm select-bordered"
-                    hx-get="{{ t.table_url }}" hx-trigger="change"
-                    hx-target="#data-table-{{ t.table_id }}-content"
-                    hx-include="#data-table-{{ t.table_id }}-controls"
-                    hx-indicator="#data-table-{{ t.table_id }}-loading">
-                {% for option in t.per_page_options %}
-                    <option value="{{ option }}" {% if option == t.per_page %}selected{% endif %}>{{ option }}</option>
-                {% endfor %}
-            </select>
-        </label>
+            <div role="group" aria-labelledby="provider-filter-title"
+                 class="overflow-hidden rounded-lg border border-base-300 bg-white">
+                <div id="provider-filter-title" class="bg-gray-200/50 px-4 py-1.5 font-medium">Provider</div>
+                <div class="flex flex-wrap gap-x-4 px-4 py-2">
+                    {% for provider in available_datasets.providers %}
+                    <label class="label">
+                        <input type="checkbox" name="provider" value="{{ provider }}"
+                               class="checkbox checkbox-primary checkbox-xs"
+                               {% if provider in available_datasets.selected_providers %}checked{% endif %}>
+                        {{ provider }}
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
     </div>
-
-    <p class="mt-3 text-sm">
-        Search covers every column, including the variable names and descriptions.
-        Click "View" in a row to see that dataset's variables.
-    </p>
 
     <div class="relative mt-4 min-h-20">
         <div id="data-table-{{ t.table_id }}-loading"
