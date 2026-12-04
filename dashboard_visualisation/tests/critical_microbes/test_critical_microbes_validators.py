@@ -19,9 +19,10 @@ class TestValidateSourceFile(SimpleTestCase):
         """Read the fixture CSV files."""
         self.region_status = (FIXTURES_DIR / "region_status.csv").read_bytes()
         self.available_datasets = (FIXTURES_DIR / "available_datasets.csv").read_bytes()
+        self.variables = (FIXTURES_DIR / "variables.csv").read_bytes()
 
-    def test_accepts_zip_with_both_files(self) -> None:
-        """A zip holding both CSV files, with their columns, passes."""
+    def test_accepts_zip_with_all_files(self) -> None:
+        """A zip holding all CSV files, with their columns, passes."""
         self.assertIsNone(validate_source_file(io.BytesIO(build_source_zip())))
 
     def test_rejects_upload_that_is_not_a_zip(self) -> None:
@@ -32,7 +33,7 @@ class TestValidateSourceFile(SimpleTestCase):
             result,
             "An error occurred while reading your zip file: File is not a zip file "
             "Upload a .zip file containing the following files: "
-            "region_status.csv, available_datasets.csv.",
+            "region_status.csv, available_datasets.csv, variables.csv.",
         )
 
     def test_reports_missing_file(self) -> None:
@@ -48,6 +49,7 @@ class TestValidateSourceFile(SimpleTestCase):
             {
                 "region_status.csv": b"region,status\nUppsala,Levererat\n",
                 "available_datasets.csv": self.available_datasets,
+                "variables.csv": self.variables,
             }
         )
         result = validate_source_file(io.BytesIO(upload))

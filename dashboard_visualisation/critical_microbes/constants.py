@@ -6,7 +6,22 @@ from dataclasses import dataclass
 REGION_STATUS_COLUMNS = ("region", "status", "status_date")
 
 # Columns needed inside the user uploaded available_datasets.csv
+# "Short name" links each dataset to its rows in variables.csv.
 AVAILABLE_DATASETS_COLUMNS = (
+    "Short name",
+    "Dataset / register",
+    "Provider",
+    "Category",
+    "What it contains",
+    "Potential study use",
+    "Year coverage",
+)
+
+# Columns needed inside the user uploaded variables.csv, one row per variable.
+VARIABLES_COLUMNS = ("Short name", "Variable", "Data type", "Description")
+
+# Column headers for the available datasets table, in display order.
+AVAILABLE_DATASETS_HEADERS = (
     "Dataset / register",
     "Provider",
     "Category",
@@ -14,13 +29,13 @@ AVAILABLE_DATASETS_COLUMNS = (
     "Potential study use",
     "Year coverage",
     "Variables",
-    "Documentation",
 )
 
 # The CSV files in the uploaded zip, and the columns each must have.
 SOURCE_FILE_COLUMNS = {
     "region_status.csv": REGION_STATUS_COLUMNS,
     "available_datasets.csv": AVAILABLE_DATASETS_COLUMNS,
+    "variables.csv": VARIABLES_COLUMNS,
 }
 
 

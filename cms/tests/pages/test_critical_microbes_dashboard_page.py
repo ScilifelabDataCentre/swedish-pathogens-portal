@@ -82,8 +82,18 @@ class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
 
         self.assertContains(response, "Example register A")
         self.assertContains(response, '<option value="Provider C"')
-        self.assertContains(response, 'href="https://example.org/register-a"')
+        self.assertContains(response, "<td>example_date</td>")
         self.assertNotContains(response, "Available datasets are currently unavailable.")
+
+    def test_search_matches_variables(self) -> None:
+        """Searching a variable name keeps only the datasets holding it."""
+        self._upload_source_zip()
+        url = self.page.url + self.page.reverse_subpage("available_datasets_table")
+
+        response = self.client.get(path=url, data={"search": "example_date"})
+
+        self.assertContains(response, "Example register A")
+        self.assertNotContains(response, "Example register B")
 
     def test_renders_messages_without_upload(self) -> None:
         """Without an upload, short messages are shown instead of the key numbers and table."""

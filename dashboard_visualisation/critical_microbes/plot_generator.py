@@ -23,13 +23,16 @@ def generate_figures(source_file: SourceFile) -> dict[str, Any]:
     files = read_zip_files(source_file)
     region_status_csv = io.BytesIO(files["region_status.csv"])
     available_datasets_csv = io.BytesIO(files["available_datasets.csv"])
+    variables_csv = io.BytesIO(files["variables.csv"])
 
     data = read_csv_dataframe(region_status_csv, columns=list(REGION_STATUS_COLUMNS))
     fig = get_critical_microbes_request_status_map_plot(data)
     return {
         "critical_microbes_request_status_map": figure_to_json(fig),
         "critical_microbes_key_numbers": get_critical_microbes_key_numbers(data),
-        "critical_microbes_available_datasets": read_available_datasets(available_datasets_csv),
+        "critical_microbes_available_datasets": read_available_datasets(
+            datasets_file=available_datasets_csv, variables_file=variables_csv
+        ),
     }
 
 

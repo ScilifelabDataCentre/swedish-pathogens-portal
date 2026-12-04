@@ -19,7 +19,7 @@ class TestGenerateFigures(SimpleTestCase):
     """Test the generate_figures function."""
 
     def test_returns_map_key_numbers_and_available_datasets(self) -> None:
-        """Both CSV files in the zip are used."""
+        """All CSV files in the zip are used."""
         figures = generate_figures(io.BytesIO(build_source_zip()))
         self.assertEqual(
             set(figures),

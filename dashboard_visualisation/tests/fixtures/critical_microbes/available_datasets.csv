@@ -1,6 +1,6 @@
-Category,Short name,Source dataset code,Provider,Dataset / register,What it contains,Potential study use,Variables,Year coverage,Documentation
-Category 1,Example_A,example_a,Provider A,Example register A,Invented contents for register A.,Invented study use for register A.,12,"1997, 1998-2001, 2003-2007",https://example.org/register-a
-Category 1,Example_B,example_b,Provider B,Example register B,Invented contents for register B.,Invented study use for register B.,5,2010,example.org/register-b
-Category 2,Example_C,example_c,Provider A,Example register C,Invented contents for register C.,Invented study use for register C.,8,,http://example.org/register-c
-Category 2,Example_D,example_d,Provider C,Example register D,Invented contents for register D.,Invented study use for register D.,20,2015 - 2020,www.example.org/register-d
-Category 3,Example_E,example_e,Provider B,Example register E,Invented contents for register E.,Invented study use for register E.,3,2018,https://example.org/register-e
+Category,Short name,Source dataset code,Provider,Dataset / register,What it contains,Potential study use,Variables,Year coverage
+Category 1,Example_A,example_a,Provider A,Example register A,Invented contents for register A.,Invented study use for register A.,2,"1997, 1998-2001, 2003-2007"
+Category 1,Example_B,example_b,Provider B,Example register B,Invented contents for register B.,Invented study use for register B.,3,2010
+Category 2,Example_C,example_c,Provider A,Example register C,Invented contents for register C.,Invented study use for register C.,1,
+Category 2,Example_D,example_d,Provider C,Example register D,Invented contents for register D.,Invented study use for register D.,0,2015 - 2020
+Category 3,Example_E,example_e,Provider B,Example register E,Invented contents for register E.,Invented study use for register E.,0,2018

@@ -1,0 +1,32 @@
+{% comment %}
+    Each table row has a "View X" button, where X is the number of variables.
+    On click, a modal opens, showing all the variables for that dataset (aka that row).
+    "N/A" if the dataset has no variables.
+{% endcomment %}
+{% if variables %}
+<button type="button" class="btn btn-xs btn-outline" onclick="this.nextElementSibling.showModal()"
+        aria-label="Show the {{ variables|length }} variable{{ variables|length|pluralize }} of {{ dataset }}">View {{ variables|length }}</button>
+<dialog class="modal">
+    <div class="modal-box max-w-4xl">
+        <form method="dialog">
+            <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close">✕</button>
+        </form>
+        <h3 class="text-lg font-bold">{{ dataset }}</h3>
+        <div class="mt-4 overflow-x-auto">
+            <table class="table table-sm min-w-xl">
+                <thead>
+                    <tr><th scope="col">Variable</th><th scope="col">Data type</th><th scope="col">Description</th></tr>
+                </thead>
+                <tbody>
+                    {% for variable in variables %}
+                    <tr><td>{{ variable.name }}</td><td>{{ variable.data_type }}</td><td>{{ variable.description }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button aria-label="Close"></button></form>
+</dialog>
+{% else %}
+N/A
+{% endif %}

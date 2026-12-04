@@ -1,0 +1,7 @@
+Short name,Variable,Data type,Description
+Example_A,example_id,BIGINT | VARCHAR,Invented identifier for register A.
+Example_A,example_date,DATE,Invented date for register A.
+Example_B,example_code,VARCHAR,Invented code with <b>markup</b> for register B.
+Example_B,example_year,BIGINT,Invented year for register B.
+Example_B,example_flag,VARCHAR,Invented flag for register B.
+Example_C,example_value,DOUBLE,"Invented value, for register C."

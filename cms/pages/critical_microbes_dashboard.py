@@ -25,7 +25,7 @@ from dashboard_visualisation.critical_microbes.available_datasets import (
     select_datasets,
     table_rows,
 )
-from dashboard_visualisation.critical_microbes.constants import AVAILABLE_DATASETS_COLUMNS
+from dashboard_visualisation.critical_microbes.constants import AVAILABLE_DATASETS_HEADERS
 
 
 @dataclass(frozen=True)
@@ -144,11 +144,11 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
 
         params = request.GET
         table = get_table_context(
-            request,
-            table_rows(select_datasets(rows, params)),
-            list(AVAILABLE_DATASETS_COLUMNS),
-            "",
-            (self.url or "") + self.reverse_subpage("available_datasets_table"),
+            request=request,
+            rows=table_rows(select_datasets(rows=rows, params=params)),
+            headers=list(AVAILABLE_DATASETS_HEADERS),
+            caption="",
+            table_url=(self.url or "") + self.reverse_subpage("available_datasets_table"),
             table_id="available-datasets",
         )
 
