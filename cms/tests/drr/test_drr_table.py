@@ -436,12 +436,13 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         """Criterion 3: the absent scores are explained in words, with the source."""
         self.write_table()
 
-        page = self.client.get(self.page.url)
+        page = self.collapse_space(self.client.get(self.page.url).content.decode())
 
-        self.assertContains(page, "was not run on this cell line")
-        self.assertContains(page, "phospholipidosis is deferred")
-        self.assertContains(page, "iScience")
-        self.assertContains(page, "Vero E6")
+        self.assertIn("was not run on this cell line", page)
+        self.assertIn("phospholipidosis is not included yet", page)
+        self.assertIn("iScience", page)
+        self.assertIn("because the study didn't publish a cut-off for this cell line", page)
+        self.assertNotIn("Vero E6", page)
 
     def test_the_swap_targets_exist_and_no_control_targets_the_form(self) -> None:
         """Pagination and controls swap into the content container, never the form."""
@@ -558,3 +559,83 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
 
         self.assertIn("[&_thead_tr]:normal-case", wrapper)
         self.assertEqual(headers[2], "Dose (µM)")
+
+    @staticmethod
+    def collapse_space(html: str) -> str:
+        """Collapse the template's line breaks and indentation to single spaces."""
+        return " ".join(html.split())
+
+    def score_methods(self, html: str) -> str:
+        """Return the score-methods section, whitespace collapsed."""
+        match = re.search(r'<details id="drr-score-methods".*?</details>', html, re.DOTALL)
+        self.assertIsNotNone(match, "no score-methods section")
+        return self.collapse_space(match.group(0))
+
+    def test_the_score_methods_sit_closed_between_the_introduction_and_the_controls(
+        self,
+    ) -> None:
+        """FREYA-3207 criterion 1: a closed section after the introduction, before the controls."""
+        self.write_table()
+
+        html = self.client.get(self.page.url).content.decode()
+        self.assertIn("How the scores are calculated", self.score_methods(html))
+        opening = re.search(r'<details id="drr-score-methods"[^>]*>', html).group(0)
+
+        self.assertNotRegex(opening, r"\sopen(?=[\s>=])")
+        self.assertLess(
+            html.index("Each row is one compound tested in this screen"), html.index(opening)
+        )
+        self.assertLess(html.index(opening), html.index('id="data-table-drr-compounds-controls"'))
+
+    def test_the_score_methods_explain_the_three_scores_in_order_and_cite_the_paper(
+        self,
+    ) -> None:
+        """Morphology score, then infection rate, then cell count, with the paper as source."""
+        self.write_table()
+
+        section = self.score_methods(self.client.get(self.page.url).content.decode())
+        terms = re.findall(r"<dt[^>]*>(.*?)</dt>", section)
+
+        self.assertEqual(terms, ["Morphology score", "Infection rate (%)", "Cell count (%)"])
+        self.assertIn(f"above {HIT_THRESHOLD} as a hit", section)
+        self.assertIn("iScience", section)
+        self.assertIn("116673", section)
+
+    def test_no_table_means_no_score_methods(self) -> None:
+        """Without table.parquet the section does not render either."""
+        self.assertNotContains(self.client.get(self.page.url), "drr-score-methods")
+
+    def test_the_introduction_no_longer_calls_the_thresholds_an_open_question(self) -> None:
+        """FREYA-3207 criterion 3: the group agreed Table S8's threshold on 20 November."""
+        self.write_table()
+
+        page = self.collapse_space(self.client.get(self.page.url).content.decode())
+
+        self.assertNotIn("open question", page)
+        self.assertIn(f"a morphology score above {HIT_THRESHOLD}, the cut-off the study uses", page)
+
+    def test_the_section_heading_outranks_the_collapsible_title(self) -> None:
+        """'Compound scores' matches its sibling sections; the summary reads as a subheading."""
+        self.write_table()
+
+        html = self.client.get(self.page.url).content.decode()
+        heading = re.search(r'<h2 id="drr-compound-table-heading"[^>]*>', html).group(0)
+        summary = re.search(r"<summary\s[^>]*>", self.score_methods(html)).group(0)
+
+        self.assertIn('class="text-2xl"', heading)
+        self.assertIn("text-sm", summary)
+
+    def test_the_introduction_names_table_s8_only_in_its_citation(self) -> None:
+        """The prose speaks of the study; the paper's table is named once, as the source."""
+        self.write_table()
+
+        html = self.client.get(self.page.url).content.decode()
+        intro = re.search(
+            r'<div id="drr-compound-table-intro".*?(?=<details id="drr-score-methods")',
+            html,
+            re.DOTALL,
+        ).group(0)
+        intro = self.collapse_space(intro)
+
+        self.assertEqual(intro.count("Table S8"), 1)
+        self.assertIn("iScience</span> 29, 116673, Table S8 (CC BY 4.0)", intro)
