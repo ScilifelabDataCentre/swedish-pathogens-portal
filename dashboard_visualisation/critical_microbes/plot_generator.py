@@ -19,7 +19,7 @@ from dashboard_visualisation.utils.uploads import (
 
 
 def generate_figures(source_file: SourceFile) -> dict[str, Any]:
-    """Generate the map, key numbers and available datasets from the uploaded zip."""
+    """Generate the map, key numbers, available datasets and their filter values from the zip."""
     files = read_zip_files(source_file)
     region_status_csv = io.BytesIO(files["region_status.csv"])
     available_datasets_csv = io.BytesIO(files["available_datasets.csv"])
@@ -27,12 +27,20 @@ def generate_figures(source_file: SourceFile) -> dict[str, Any]:
 
     data = read_csv_dataframe(region_status_csv, columns=list(REGION_STATUS_COLUMNS))
     fig = get_critical_microbes_request_status_map_plot(data)
+    datasets = read_available_datasets(
+        datasets_file=available_datasets_csv, variables_file=variables_csv
+    )
+
+    # The possible values for the table's checkbox filters.
+    dataset_categories = sorted({row["Category"] for row in datasets} - {""})
+    dataset_providers = sorted({row["Provider"] for row in datasets} - {""})
+
     return {
         "critical_microbes_request_status_map": figure_to_json(fig),
         "critical_microbes_key_numbers": get_critical_microbes_key_numbers(data),
-        "critical_microbes_available_datasets": read_available_datasets(
-            datasets_file=available_datasets_csv, variables_file=variables_csv
-        ),
+        "critical_microbes_available_datasets": datasets,
+        "critical_microbes_dataset_categories": dataset_categories,
+        "critical_microbes_dataset_providers": dataset_providers,
     }
 
 

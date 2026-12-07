@@ -1,14 +1,58 @@
 """Tests for the Critical Microbes service functions."""
 
-from django.test import SimpleTestCase
+import io
+from types import SimpleNamespace
 
-from cms.services.critical_microbes import _select_datasets, _table_rows
+from django.test import RequestFactory, SimpleTestCase
+
+from cms.services.critical_microbes import (
+    _select_datasets,
+    _table_rows,
+    available_datasets_context,
+)
 from dashboard_visualisation.critical_microbes.available_datasets import read_available_datasets
 from dashboard_visualisation.critical_microbes.constants import AVAILABLE_DATASETS_HEADERS
-from dashboard_visualisation.tests.fixtures.critical_microbes.utils import FIXTURES_DIR
+from dashboard_visualisation.critical_microbes.plot_generator import generate_figures
+from dashboard_visualisation.tests.fixtures.critical_microbes.utils import (
+    FIXTURES_DIR,
+    build_source_zip,
+)
 
 SAMPLE_CSV = FIXTURES_DIR / "available_datasets.csv"
 VARIABLES_CSV = FIXTURES_DIR / "variables.csv"
+
+
+class TestAvailableDatasetsContext(SimpleTestCase):
+    """Test the available_datasets_context function."""
+
+    def setUp(self) -> None:
+        """Wrap the data generated from the sample zip like a DashboardData upload."""
+        data = generate_figures(io.BytesIO(build_source_zip()))
+        self.dashboard_data = SimpleNamespace(data=data)
+
+    def test_every_box_is_ticked_on_first_load(self) -> None:
+        """Without filter values in the request, all boxes are ticked and all rows shown."""
+        context = available_datasets_context(
+            request=RequestFactory().get("/"),
+            dashboard_data=self.dashboard_data,
+            table_url="/datasets/",
+        )
+
+        self.assertEqual(context.selected_categories, context.categories)
+        self.assertEqual(context.selected_providers, context.providers)
+        self.assertEqual(context.table["total_count"], 5)
+
+    def test_only_the_sent_boxes_are_ticked(self) -> None:
+        """With filter values in the request, only those boxes are ticked."""
+        context = available_datasets_context(
+            request=RequestFactory().get("/", {"provider": "Provider A"}),
+            dashboard_data=self.dashboard_data,
+            table_url="/datasets/",
+        )
+
+        self.assertEqual(context.selected_categories, context.categories)
+        self.assertEqual(context.selected_providers, ["Provider A"])
+        self.assertEqual(context.table["total_count"], 2)
 
 
 class TestSelectDatasets(SimpleTestCase):

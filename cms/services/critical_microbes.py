@@ -40,6 +40,8 @@ def available_datasets_context(
     if not rows:
         return None
 
+    categories = dashboard_data.data.get("critical_microbes_dataset_categories", [])
+    providers = dashboard_data.data.get("critical_microbes_dataset_providers", [])
     selected_categories = request.GET.getlist("category")
     selected_providers = request.GET.getlist("provider")
     selected_rows = _select_datasets(
@@ -56,10 +58,10 @@ def available_datasets_context(
 
     return AvailableDatasetsTable(
         table=table,
-        categories=sorted({row["Category"] for row in rows} - {""}),
-        providers=sorted({row["Provider"] for row in rows} - {""}),
-        selected_categories=selected_categories,
-        selected_providers=selected_providers,
+        categories=categories,
+        providers=providers,
+        selected_categories=selected_categories or categories,
+        selected_providers=selected_providers or providers,
     )
 
 

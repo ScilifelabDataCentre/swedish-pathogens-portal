@@ -4,6 +4,7 @@
     It's built from the "available_datasets.csv" file uploaded by the researcher. 
 {% endcomment %}
 
+{% load static %}
 {% if available_datasets %}
 {% with t=available_datasets.table %}
 <section class="my-6">
@@ -28,27 +29,20 @@
                     {% endfor %}
                 </select>
             </label>
+
+            <button type="button" class="btn btn-outline" data-reset>Reset</button>
         </div>
 
         <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div role="group" aria-labelledby="category-filter-title"
-                 class="overflow-hidden rounded-lg border border-base-300 bg-white">
-                <div id="category-filter-title" class="bg-gray-200/50 px-4 py-1.5 font-medium">Category</div>
-                <div class="flex flex-wrap gap-x-4 px-4 py-2">
-                    {% for category in available_datasets.categories %}
-                    <label class="label">
-                        <input type="checkbox" name="category" value="{{ category }}"
-                               class="checkbox checkbox-primary checkbox-xs"
-                               {% if category in available_datasets.selected_categories %}checked{% endif %}>
-                        {{ category }}
-                    </label>
-                    {% endfor %}
-                </div>
-            </div>
-
             <div role="group" aria-labelledby="provider-filter-title"
                  class="overflow-hidden rounded-lg border border-base-300 bg-white">
-                <div id="provider-filter-title" class="bg-gray-200/50 px-4 py-1.5 font-medium">Provider</div>
+                <div class="flex items-center justify-between bg-gray-200/50 px-4 py-1.5">
+                    <span id="provider-filter-title" class="font-medium">Provider</span>
+                    <span class="flex gap-1">
+                        <button type="button" class="btn btn-outline btn-xs" data-tick="all">All</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-tick="none">None</button>
+                    </span>
+                </div>
                 <div class="flex flex-wrap gap-x-4 px-4 py-2">
                     {% for provider in available_datasets.providers %}
                     <label class="label">
@@ -60,8 +54,31 @@
                     {% endfor %}
                 </div>
             </div>
+
+            <div role="group" aria-labelledby="category-filter-title"
+                 class="overflow-hidden rounded-lg border border-base-300 bg-white">
+                <div class="flex items-center justify-between bg-gray-200/50 px-4 py-1.5">
+                    <span id="category-filter-title" class="font-medium">Category</span>
+                    <span class="flex gap-1">
+                        <button type="button" class="btn btn-outline btn-xs" data-tick="all">All</button>
+                        <button type="button" class="btn btn-outline btn-xs" data-tick="none">None</button>
+                    </span>
+                </div>
+                <div class="flex flex-wrap gap-x-4 px-4 py-2">
+                    {% for category in available_datasets.categories %}
+                    <label class="label">
+                        <input type="checkbox" name="category" value="{{ category }}"
+                               class="checkbox checkbox-primary checkbox-xs"
+                               {% if category in available_datasets.selected_categories %}checked{% endif %}>
+                        {{ category }}
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
         </div>
     </div>
+
+    <script src="{% static 'cms/js/critical_microbes_datasets.js' %}" defer></script>
 
     <div class="relative mt-4 min-h-20">
         <div id="data-table-{{ t.table_id }}-loading"
