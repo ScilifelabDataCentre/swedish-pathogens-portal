@@ -4,15 +4,8 @@ import io
 
 from django.test import SimpleTestCase
 
-from dashboard_visualisation.critical_microbes.plot_generator import (
-    generate_figures,
-    get_critical_microbes_key_numbers,
-)
-from dashboard_visualisation.tests.fixtures.critical_microbes.utils import (
-    FIXTURES_DIR,
-    build_source_zip,
-)
-from dashboard_visualisation.utils.uploads import read_csv_dataframe
+from dashboard_visualisation.critical_microbes.plot_generator import generate_figures
+from dashboard_visualisation.tests.fixtures.critical_microbes.utils import build_source_zip
 
 
 class TestGenerateFigures(SimpleTestCase):
@@ -27,24 +20,32 @@ class TestGenerateFigures(SimpleTestCase):
                 "critical_microbes_request_status_map",
                 "critical_microbes_key_numbers",
                 "critical_microbes_available_datasets",
+                "critical_microbes_dataset_categories",
+                "critical_microbes_dataset_providers",
             },
         )
 
+    def test_returns_key_numbers(self) -> None:
+        """Regions per status in pipeline order, and the sample's datasets table summary.
 
-class TestGetCriticalMicrobesKeyNumbers(SimpleTestCase):
-    """Test the get_critical_microbes_key_numbers function."""
-
-    def test_counts_regions_per_status_in_pipeline_order(self) -> None:
-        """One count per status, from the sample file."""
-        data = read_csv_dataframe(FIXTURES_DIR / "region_status.csv")
-        key_numbers = get_critical_microbes_key_numbers(data)
+        The sample has 5 datasets, 6 matched variables, 3 providers and 3 categories.
+        """
+        figures = generate_figures(io.BytesIO(build_source_zip()))
 
         self.assertEqual(
-            key_numbers,
-            [
-                {"status": "Communication planned", "count": 7},
-                {"status": "Under review", "count": 11},
-                {"status": "Data delivery in progress", "count": 2},
-                {"status": "Data available", "count": 1},
-            ],
+            figures["critical_microbes_key_numbers"],
+            {
+                "regions": [
+                    {"label": "Communication planned", "count": 7},
+                    {"label": "Under review", "count": 11},
+                    {"label": "Data delivery in progress", "count": 2},
+                    {"label": "Data available", "count": 1},
+                ],
+                "datasets": [
+                    {"label": "Datasets", "count": 5},
+                    {"label": "Variables", "count": 6},
+                    {"label": "Providers", "count": 3},
+                    {"label": "Categories", "count": 3},
+                ],
+            },
         )

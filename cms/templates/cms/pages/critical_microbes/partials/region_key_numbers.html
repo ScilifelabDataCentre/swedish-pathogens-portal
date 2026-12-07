@@ -1,0 +1,5 @@
+{% comment %}
+    Number of regions at each data request status on the Critical Microbes dashboard.
+{% endcomment %}
+
+{% include "cms/pages/critical_microbes/partials/key_number_tiles.html" with key_numbers=figures.critical_microbes_key_numbers.regions unavailable_message="Key numbers are currently unavailable." %}

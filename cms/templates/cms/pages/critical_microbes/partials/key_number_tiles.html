@@ -1,0 +1,18 @@
+{% comment %}
+    Key number (KPIs) tiles on the Critical Microbes dashboard.
+    - "key_numbers" is a list of dicts with form: {"label", "count"} 
+    - "unavailable_message" is shown if the list is empty.
+{% endcomment %}
+
+{% if key_numbers %}
+<div class="my-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+    {% for number in key_numbers %}
+    <div class="rounded border border-pp-pale-grey bg-white p-4 shadow-sm">
+        <div class="text-2xl font-bold text-pp-almost-black">{{ number.count }}</div>
+        <div class="text-sm text-pp-dark-grey">{{ number.label }}</div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<p class="text-sm text-gray-500">{{ unavailable_message }}</p>
+{% endif %}

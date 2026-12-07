@@ -42,7 +42,7 @@ class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
             description="Critical Microbes description",
             image=cls.image,
             data_status="active",
-            critical_microbes_content=[("key_numbers", None)],
+            critical_microbes_content=[("region_key_numbers", None), ("dataset_key_numbers", None)],
         )
         cls.index.add_child(instance=cls.page)
         cls.page.save_revision().publish()
@@ -90,8 +90,10 @@ class TestCriticalMicrobesDashboardPage(WagtailPageTestCase):
         self.assertContains(response, "Under review")
         self.assertContains(response, ">11<")
         self.assertContains(response, "Data available")
+        self.assertContains(response, "Providers")
 
         self.assertNotContains(response, "Key numbers are currently unavailable.")
+        self.assertNotContains(response, "Available data numbers are currently unavailable.")
 
     def test_renders_available_datasets_from_upload(self) -> None:
         """Uploading the zip shows available_datasets.csv as a table with filters on its tab."""

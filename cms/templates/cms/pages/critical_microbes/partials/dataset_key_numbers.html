@@ -1,0 +1,5 @@
+{% comment %}
+    Summary numbers of the available datasets table on the Critical Microbes dashboard.
+{% endcomment %}
+
+{% include "cms/pages/critical_microbes/partials/key_number_tiles.html" with key_numbers=figures.critical_microbes_key_numbers.datasets unavailable_message="Available data numbers are currently unavailable." %}

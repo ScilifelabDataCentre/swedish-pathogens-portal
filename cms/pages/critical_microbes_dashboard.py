@@ -34,7 +34,7 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
 
     Attributes:
         critical_microbes_content (StreamField): Main content of the page: text, figures,
-            alerts and the key numbers.
+            alerts and the key numbers for the regions and the datasets.
     """
 
     template = "cms/pages/critical_microbes/critical_microbes_dashboard.html"
@@ -52,18 +52,28 @@ class CriticalMicrobesDashboardPage(RoutablePageMixin, DashboardPage):
             ("plotly_figure", PlotlyFigureBlock()),
             ("static_figure", StaticFigureBlock()),
             (
-                "key_numbers",
+                "region_key_numbers",
                 StaticBlock(
                     admin_text=(
                         "Shows the number of regions at each data request status, "
                         "counted from the uploaded region status CSV."
                     ),
-                    template="cms/pages/critical_microbes/partials/key_numbers.html",
+                    template="cms/pages/critical_microbes/partials/region_key_numbers.html",
+                ),
+            ),
+            (
+                "dataset_key_numbers",
+                StaticBlock(
+                    admin_text=(
+                        "Shows the number of datasets, variables, providers and categories, "
+                        "counted from the uploaded available datasets and variables CSVs."
+                    ),
+                    template="cms/pages/critical_microbes/partials/dataset_key_numbers.html",
                 ),
             ),
         ],
         blank=False,
-        block_counts={"key_numbers": {"max_num": 1}},
+        block_counts={"region_key_numbers": {"max_num": 1}, "dataset_key_numbers": {"max_num": 1}},
     )
 
     search_fields = DashboardPage.search_fields + [
