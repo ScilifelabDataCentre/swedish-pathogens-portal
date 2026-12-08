@@ -51,7 +51,7 @@ services:
         condition: service_started
   # Postgresql DB
   db:
-    image: postgres:18.7-trixie@sha256:f5cbc081c25690710f3fc6f4c61a7565382bae01ca0d0f2028a53d7926b85a20
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: spp_db
     env_file:
       - .env
@@ -93,7 +93,7 @@ services:
   # service targets this host by default (EMAIL_HOST above); with the profile
   # off, sends fail gracefully (EMAIL_SEND_ERROR), no crash.
   mailpit:
-    image: axllent/mailpit:v1.34@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    image: axllent/mailpit:v1.34@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
     container_name: spp_mailpit
     profiles:
       - "mailpit"
