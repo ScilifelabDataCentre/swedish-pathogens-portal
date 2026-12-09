@@ -889,8 +889,8 @@ class DrrPcaPickerTests(DrrPcaRouteTestCase):
         self.assertIn('<label for="drr-pca-colour"', body)
         self.assertInHTML('<option value="population" selected>Population</option>', body)
 
-    def test_the_pca_sits_after_the_content_and_before_the_radars_and_the_table(self) -> None:
-        """Editorial prose, the PCA with its picker above it, the radars, the compound table."""
+    def test_the_pca_sits_after_the_content_and_before_the_table_and_the_radars(self) -> None:
+        """Editorial prose, the PCA with its picker above it, the compound table, the radars."""
         body = self.page_body()
 
         positions = [
@@ -898,8 +898,8 @@ class DrrPcaPickerTests(DrrPcaRouteTestCase):
             body.index('id="drr-pca-heading"'),
             body.index('id="drr-pca-colour"'),
             body.index('id="drr-pca"'),
-            body.index('id="drr-radars-heading"'),
             body.index('id="drr-compound-table-heading"'),
+            body.index('id="drr-radars-heading"'),
         ]
         self.assertEqual(positions, sorted(positions))
 

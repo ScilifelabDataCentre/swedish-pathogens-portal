@@ -71,7 +71,8 @@ _RADAR_FIGURES: tuple[dict[str, Any], ...] = (
             "with the infected DMSO baseline"
         ),
         "caption": "Pooled across every treated well until a compound is chosen.",
-        "height": 600,
+        "heading": "All treated compounds, pooled",
+        "note": "This radar changes with the compound you choose.",
     },
     {
         "figure_id": "radar_infected",
@@ -82,16 +83,49 @@ _RADAR_FIGURES: tuple[dict[str, Any], ...] = (
         "caption": (
             "Uninfected wells read against the infected DMSO baseline the input is normalised to."
         ),
-        "height": 600,
+        "heading": "Reference: feature groups changed by infection",
+        "note": "This radar is fixed: choosing a compound does not change it.",
     },
 )
 _COMPOUND_FIGURE_ID = "radar_compound"
 
-# ``radar_compound``'s caption once a reader has picked a compound: the default
-# caption describes the pooled view the swap replaces.
+# Drawn over each stored radar's layout at render time (FREYA-3078). A radar is a
+# circle sized by the width its margins leave, so Plotly's default margins and a
+# fixed height shrank it to a dot on a phone. The page's heading names the
+# radar and its caption the population, so the stored title and the
+# single-entry legend go. The partial's box is 4:3 rather than square: the
+# circle is bounded by the width the label margins leave, so a square box
+# only added empty bands above and below it.
+_RADAR_LAYOUT: dict[str, Any] = {
+    "title": {"text": ""},
+    "showlegend": False,
+    "margin": {"l": 64, "r": 64, "t": 20, "b": 20},
+    "font": {"size": 10},
+    "polar": {
+        "bgcolor": "white",
+        "angularaxis": {"gridcolor": "#e5e7eb", "linecolor": "#d1d5db"},
+        "radialaxis": {
+            "gridcolor": "#e5e7eb",
+            "linecolor": "#d1d5db",
+            "angle": 90,
+            "tickangle": 90,
+            "nticks": 4,
+            "tickfont": {"size": 9},
+        },
+    },
+}
+
+# ``radar_compound`` once a reader has picked a compound: the default caption and
+# heading describe the pooled view the swap replaces, and the alt text names the
+# compound so a screen reader is told whose radar is shown (FREYA-3078).
 _SWAPPED_RADAR_CAPTION = (
     "One compound's treated wells, doses pooled, read against the infected DMSO baseline."
 )
+_SWAPPED_RADAR_HEADING = "Chosen compound: {label}"
+_SWAPPED_RADAR_ALT_TEXT = "{alt_text}, for {label}"
+# The sentence the radar's live region announces after each swap.
+_RADAR_STATUS = "Showing the radar for {shown}."
+_POOLED_RADAR_SHOWN = "all treated compounds, pooled"
 
 # Where the per-compound radar set lives inside the artefact directory.
 _RADAR_SET_DIR = "figures/radar"
@@ -611,7 +645,7 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
     # ------------------------------------------------------------------ #
 
     def _cached_plot_html(
-        self, cache_prefix: str, variant: str, figure_json: dict[str, Any], height_px: int
+        self, cache_prefix: str, variant: str, figure_json: dict[str, Any], height: str
     ) -> str | None:
         """Render precomputed Plotly JSON to HTML, cached per data generation.
 
@@ -620,19 +654,18 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             variant: What distinguishes this render within the family, so one
                 compound's or colouring's render is never served for another's.
             figure_json: The precomputed Plotly JSON.
-            height_px: The rendered height, which the HTML carries.
+            height: The rendered CSS height, which the HTML carries: pixels for
+                the PCA, ``100%`` for a radar that fills its square box.
 
         Returns:
             str | None: The HTML, or ``None`` when the JSON does not render.
         """
         file_hash = getattr(self.dashboard_data, "source_file_hash", "") or ""
-        cache_key = f"{cache_prefix}:{self.slug}:{variant}:{file_hash}:{height_px}"
+        cache_key = f"{cache_prefix}:{self.slug}:{variant}:{file_hash}:{height}"
 
         plot_html = cache.get(cache_key)
         if plot_html is None:
-            plot_html = plot_html_from_json(
-                figure_json, height=f"{height_px}px", include_plotlyjs=False
-            )
+            plot_html = plot_html_from_json(figure_json, height=height, include_plotlyjs=False)
             if plot_html is not None:
                 cache.set(cache_key, plot_html, _FIGURE_CACHE_TIMEOUT_SECONDS)
         return plot_html
@@ -653,11 +686,12 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             dict[str, Any]: ``settings`` plus the rendered ``plot_html`` and the
                 ``caveat`` the payload carries about itself.
         """
+        presented = {
+            **figure_json,
+            "layout": {**(figure_json.get("layout") or {}), **_RADAR_LAYOUT},
+        }
         plot_html = self._cached_plot_html(
-            "drr_radar_html",
-            f"{settings['figure_id']}:{cbkid}",
-            figure_json,
-            int(settings["height"]),
+            "drr_radar_html", f"{settings['figure_id']}:{cbkid}", presented, "100%"
         )
         return {**settings, "plot_html": plot_html, "caveat": self._radar_caveat(figure_json)}
 
@@ -695,7 +729,7 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             alt_text = _PCA_OVERLAY_ALT_TEXT.format(alt_text=alt_text, label=compound["label"])
             status = _PCA_OVERLAY_STATUS.format(colouring=named, label=compound["label"])
         plot_html = self._cached_plot_html(
-            "drr_pca_html", f"{colouring}:{cbkid}", figure_json, int(_PCA_FIGURE["height"])
+            "drr_pca_html", f"{colouring}:{cbkid}", figure_json, f"{_PCA_FIGURE['height']}px"
         )
         return {
             **_PCA_FIGURE,
@@ -871,7 +905,7 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
         meta = figure_json.get("layout", {}).get("meta") or {}
         return str(meta.get("caveat", "")) if isinstance(meta, dict) else ""
 
-    def _radar_payload(self, cbkid: str) -> dict[str, Any]:
+    def _radar_payload(self, cbkid: str) -> tuple[dict[str, str], dict[str, Any]]:
         """Read one compound's precomputed radar from disk.
 
         The filename is the key precompute derived and recorded on the compound
@@ -883,7 +917,8 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             cbkid: The compound id from the query string.
 
         Returns:
-            dict[str, Any]: The figure's Plotly JSON.
+            tuple[dict[str, str], dict[str, Any]]: The compound's picker option,
+                whose label names it, and the figure's Plotly JSON.
 
         Raises:
             Http404: If the index is missing or unreadable, the compound has no
@@ -900,46 +935,62 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             self._artefact_dir(), f"{_RADAR_SET_DIR}/{match['radar_key']}.json"
         )
         try:
-            return json.loads(artefact.read_text(encoding="utf-8"))
+            return match, json.loads(artefact.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             LOGGER.warning("drr.figure.unreadable_radar", path=str(artefact), error=str(error))
             raise Http404("Radar artefact is not readable") from error
 
     @path("figure/")
     def figure(self, request: HttpRequest) -> HttpResponse:
-        """Serve one compound's radar as a server-rendered partial for an htmx swap.
+        """Serve the compound radar as a server-rendered partial for an htmx swap.
 
         The ``cbkid`` only ever looks up the key precompute recorded on the
         compound index, so no request value reaches a path. It travels in the
         query string because control ids such as ``[stau]`` cannot sit in a
-        path segment. The response goes through the same partial the page
-        renders, so the swapped figure carries the same id, alt text and
-        caveat, and repeated swaps keep working.
+        path segment. No ``cbkid`` asks for the pooled default the page opens
+        on, which is the picker's first option, so a reader can always go back
+        to it (FREYA-3078). The response goes through the same partial the page
+        renders, so the swapped figure carries the same id and caveat, and
+        repeated swaps keep working; an out-of-band update to the page's live
+        region announces the radar now shown.
 
         Args:
             request: The incoming request; ``?cbkid=`` names the compound.
 
         Returns:
-            HttpResponse: The radar partial.
+            HttpResponse: The radar partial and the live region's new text.
 
         Raises:
-            Http404: If no compound was named or the compound has no radar. The
-                page then keeps the radar it already rendered.
+            Http404: If the compound has no radar, or no compound was named and
+                no pooled radar was precomputed. The page then keeps the radar
+                it already rendered.
         """
         cbkid = request.GET.get("cbkid", "").strip()
-        if not cbkid:
-            raise Http404("No compound requested")
+        settings = next(
+            figure for figure in _RADAR_FIGURES if figure["figure_id"] == _COMPOUND_FIGURE_ID
+        )
+        if cbkid:
+            compound, payload = self._radar_payload(cbkid)
+            label = compound["label"]
+            settings = {
+                **settings,
+                "alt_text": _SWAPPED_RADAR_ALT_TEXT.format(
+                    alt_text=settings["alt_text"], label=label
+                ),
+                "caption": _SWAPPED_RADAR_CAPTION,
+                "heading": _SWAPPED_RADAR_HEADING.format(label=label),
+            }
+            status = _RADAR_STATUS.format(shown=label)
+        else:
+            payload = (getattr(self.dashboard_data, "data", {}) or {}).get(_COMPOUND_FIGURE_ID)
+            if payload is None:
+                raise Http404("No pooled radar has been precomputed for this dataset")
+            status = _RADAR_STATUS.format(shown=_POOLED_RADAR_SHOWN)
 
-        settings = {
-            **next(
-                figure for figure in _RADAR_FIGURES if figure["figure_id"] == _COMPOUND_FIGURE_ID
-            ),
-            "caption": _SWAPPED_RADAR_CAPTION,
-        }
         return render(
             request,
-            "cms/pages/drr/partials/radar_figure.html",
-            {"figure": self._radar_figure(settings, self._radar_payload(cbkid), cbkid)},
+            "cms/pages/drr/partials/radar_swap.html",
+            {"figure": self._radar_figure(settings, payload, cbkid), "status": status},
         )
 
     @path("raw-images/")
