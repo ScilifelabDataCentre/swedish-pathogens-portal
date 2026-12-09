@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+#
+# Exits with code 1 if there are broken links.
+# 401 and 403 are listed as "could not be verified" and do not fail the job.
+# linkchecker does not count a 429 as a failure.
 
 set -euo pipefail
 
@@ -10,7 +14,7 @@ RESULTS_FILE="${1:-linkchecker-results.csv}"
 
 if [[ ! -f "$RESULTS_FILE" ]]; then
     echo "⚠️ Could not find \`$RESULTS_FILE\`."
-    exit 0
+    exit 1
 fi
 
 # --------------------------------------------------
@@ -52,9 +56,8 @@ if ! awk '
     }
 ' "$RESULTS_FILE"; then
     echo "Could not find all expected LinkChecker CSV columns."
-    echo "Expected columns: parentname, name, result, url"
-    echo "Check the task out to know about run details."
-    exit 0
+    echo "Expected columns: parentname, name, urlname, result"
+    exit 1
 fi
 
 # --------------------------------------------------
@@ -128,7 +131,13 @@ awk '
         urls[result_key, parent, i]    = url
         results[result_key, parent, i] = result
 
-        total_broken_links++
+        # 401 and 403 usually mean the checker was blocked, not that the link is broken.
+        if (result_key ~ /^(401|403)[[:space:]]/) {
+            unverified[result_key] = 1
+            total_unverified_links++
+        } else {
+            total_broken_links++
+        }
     }
 
     END {
@@ -137,9 +146,13 @@ awk '
             exit 0
         }
 
-        # Count unique pages across all result groups.
+        # Count unique pages with broken links.
         for (r = 1; r <= result_count; r++) {
             result_key = result_groups[r]
+
+            if (result_key in unverified) {
+                continue
+            }
 
             for (p = 1; p <= parent_count[result_key]; p++) {
                 parent = parents[result_key, p]
@@ -152,41 +165,76 @@ awk '
         }
 
         print "⚠️ **Note that not all links listed below may be broken.**"
-        print "*For example a 403 status code means the `linkchecker` was not allowed access to the website to check.*"
+        print ""
+        print "##### Good to know:"
+        print "- Each link is only listed under the first page it was found on, it may also appear on other pages."
+        print "- Links that returned 401 or 403 mean the website likely blocked the `linkchecker` bot and therefore they cannot be verified."
+        print "- You can add links to the `ignore` list located at `.github/linkchecker/linkcheckerrc` so they are not checked."
         print ""
         print "### Summary"
         print ""
         print "| Metric | Count |"
         print "|---|---:|"
-        print "| Number of Pages with broken links | " all_parents_count " |"
-        print "| Total number of broken links | " total_broken_links " |"
+        print "| Number of Pages where broken links were first found | " all_parents_count + 0 " |"
+        print "| Total number of broken links | " total_broken_links + 0 " |"
+        print "| Total number of links that could not be verified | " total_unverified_links + 0 " |"
 
-        # Stat for each result group.
-        for (r = 1; r <= result_count; r++) {
-            result_key = result_groups[r]
-            print "| " result_key " | " result_seen[result_key] " |"
+        # Stat for each result group, broken links first.
+        for (pass = 0; pass <= 1; pass++) {
+            for (r = 1; r <= result_count; r++) {
+                result_key = result_groups[r]
+
+                if ((result_key in unverified) != pass) {
+                    continue
+                }
+
+                print "| " result_key " | " result_seen[result_key] " |"
+            }
         }
         print ""
 
-        for (r = 1; r <= result_count; r++) {
-            result_key = result_groups[r]
+        # Broken links first, then the links that could not be verified.
+        for (pass = 0; pass <= 1; pass++) {
+            if (pass == 0 && total_broken_links > 0) {
+                print "## ❌ Broken links"
+                print ""
+            }
 
-            print "### ❌ " result_key
-            print ""
+            if (pass == 1 && total_unverified_links > 0) {
+                print "---"
+                print ""
+                print "## ⚠️ Links that could not be verified"
+                print ""
+            }
 
-            for (p = 1; p <= parent_count[result_key]; p++) {
-                parent = parents[result_key, p]
+            for (r = 1; r <= result_count; r++) {
+                result_key = result_groups[r]
 
-                print "#### " parent
+                if ((result_key in unverified) != pass) {
+                    continue
+                }
+
+                print "### " (pass ? "⚠️ " : "❌ ") result_key
                 print ""
 
-                for (i = 1; i <= count[result_key, parent]; i++) {
-                    print "  - **Link name:** `" names[result_key, parent, i] "`"
-                    print "    **URL:** " urls[result_key, parent, i]
-                    print "    **Result:** " results[result_key, parent, i]
+                for (p = 1; p <= parent_count[result_key]; p++) {
+                    parent = parents[result_key, p]
+
+                    print "#### " parent
                     print ""
+
+                    for (i = 1; i <= count[result_key, parent]; i++) {
+                        print "  - **Link name:** `" names[result_key, parent, i] "`"
+                        print "    **URL:** " urls[result_key, parent, i]
+                        print "    **Result:** " results[result_key, parent, i]
+                        print ""
+                    }
                 }
             }
+        }
+
+        if (total_broken_links > 0) {
+            exit 1
         }
     }
 ' "$RESULTS_FILE"
