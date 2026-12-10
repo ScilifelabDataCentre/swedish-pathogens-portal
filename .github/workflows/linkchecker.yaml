@@ -33,18 +33,20 @@ jobs:
       - name: Install LinkChecker
         run: uv tool install linkchecker==10.6.0
 
+      # Exit 1 means links failed (including 401/403)
+      # We don't fail on exit 0 or 1. generate_summary.sh will decide whether to mark job as failed
+      # Exit 2 etc... (e.g. step crashed) will fail here though.
       - name: Run linkchecker
         run: |
           linkchecker \
             --config ${GITHUB_WORKSPACE}/.github/linkchecker/linkcheckerrc \
-            https://www.pathogens.se/sitemap.xml
+            https://www.pathogens.se/sitemap.xml \
+            || [ $? -eq 1 ]
 
       - name: Generate LinkChecker summary
         if: always()
         run: |
-          if [[ -f linkchecker-results.csv ]]; then
-            bash \
-              "${GITHUB_WORKSPACE}/.github/linkchecker/generate_summary.sh" \
-              linkchecker-results.csv \
-              >> "$GITHUB_STEP_SUMMARY"
-          fi
+          bash \
+            "${GITHUB_WORKSPACE}/.github/linkchecker/generate_summary.sh" \
+            linkchecker-results.csv \
+            >> "$GITHUB_STEP_SUMMARY"
