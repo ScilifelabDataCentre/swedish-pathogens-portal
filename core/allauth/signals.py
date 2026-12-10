@@ -15,8 +15,8 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 
-def invalidate_other_active_sessions(user_id: int, current_session_key: str) -> None:
-    """Invalidate all sessions for the given user, except for the current session."""
+def remove_other_active_sessions(user_id: int, current_session_key: str) -> None:
+    """Remove all sessions for the given user, except for the current session."""
     now = timezone.now()
 
     # Get all sessions that have not expired and exclude the current session
@@ -25,22 +25,22 @@ def invalidate_other_active_sessions(user_id: int, current_session_key: str) -> 
     for session in sessions.iterator():
         session_data = session.get_decoded()
 
-        # If the session belongs to the user and update the expire_date to now to invalidate
+        # If the session belongs to the user and is not the current session, delete it
         if session_data.get(SESSION_KEY) == str(user_id):
-            Session.objects.filter(session_key=session.session_key).update(expire_date=now)
+            session.delete()
 
 
 @receiver(authenticator_added)
 def on_authenticator_added(
     request: HttpRequest, user: User, authenticator: Authenticator, **kwargs: object
 ) -> None:
-    """Invalidate all other active sessions for the user when a new authenticator is added."""
+    """Remove all other active sessions for the user when a new authenticator is added."""
     current_session_key = request.session.session_key
     user_id = user.pk
 
-    # This ensures that other session are invalidated when the new authenticator is added and
-    # the user is still logged in other sessions. This is important for security reasons, as
-    # it prevents an attacker from using an old session to access the account after a new
-    # authenticator is added. A login from another session will be required to access the
-    # account after a new authenticator is added.
-    transaction.on_commit(lambda: invalidate_other_active_sessions(user_id, current_session_key))
+    # This ensures that other session are deleted when the new authenticator is added and
+    # the user is still logged in other sessions. This is important for security reasons,
+    # as it prevents an attacker from using an old session to access the account after a
+    # new authenticator is added. A login from another session will be required to access
+    # the account after a new authenticator is added.
+    transaction.on_commit(lambda: remove_other_active_sessions(user_id, current_session_key))
