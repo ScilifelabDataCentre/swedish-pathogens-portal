@@ -32,7 +32,6 @@ from dashboard_visualisation.drr.figures import (
     NEAR_EMPTY_NUCLEI_THRESHOLD,
     PCA_CONTROL_MARKER_SIZE,
     PCA_DOSE_MARKER_SIZES,
-    PCA_FIGURE_HEIGHT,
     PCA_OVERLAY_COLOUR,
     PCA_SIZE_KEY_GROUP,
     PCA_SIZE_KEY_TITLE,
@@ -887,23 +886,23 @@ class DrrPcaStylingTests(SimpleTestCase):
         """Box and lasso select select nothing here, so the figure's own layout drops them."""
         self.assertEqual(self.pca["layout"]["modebar"], {"remove": ["select2d", "lasso2d"]})
 
-    def test_the_legend_sits_below_the_plot_inside_a_pinned_bottom_margin(self) -> None:
-        """Horizontal, under the axis, and capped to the margin it sits in.
+    def test_the_legend_sits_at_the_foot_of_the_figure_and_plotly_sizes_its_room(self) -> None:
+        """Horizontal, anchored to the figure's bottom edge, with no bottom margin set.
 
-        So it never pushes the margin, and the plot area does not depend on how
-        many entries the legend has.
+        Plotly reserves exactly the room the legend needs at the reader's width
+        (FREYA-3078). A margin pinned for the longest legend on a phone left a
+        wide empty band under the shorter ones on a desktop.
         """
         layout = self.pca["layout"]
         legend = layout["legend"]
-        top = legend["y"] * PCA_FIGURE_HEIGHT
 
         self.assertEqual(legend["orientation"], "h")
         self.assertEqual(legend["title"]["side"], "top")
         self.assertEqual((legend["xref"], legend["yref"]), ("container", "container"))
-        self.assertEqual(legend["yanchor"], "top")
-        self.assertLess(top, layout["margin"]["b"])
-        self.assertAlmostEqual(legend["maxheight"], top)
-        self.assertEqual(set(layout["margin"]), {"t", "b"})
+        self.assertEqual((legend["x"], legend["xanchor"]), (0, "left"))
+        self.assertEqual((legend["y"], legend["yanchor"]), (0, "bottom"))
+        self.assertEqual(legend["maxheight"], 0.35)
+        self.assertEqual(layout["margin"], {"t": 100})
 
 
 class DrrTwoDimensionalArraySerialisationTests(SimpleTestCase):
