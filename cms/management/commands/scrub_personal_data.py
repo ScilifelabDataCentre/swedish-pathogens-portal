@@ -3,151 +3,145 @@
 Used to make a snapshot of production that can be shared with other deployed or local instances.
 
 Personal data removal handled in 2 ways:
-1. All users deleted via Django, and on_delete cascades to remove rows linked to the user
-    by foreign keys (such asprofiles, API tokens).
-2. Personal data not linked to users by foreign keys is removed manually.
+1. All users are deleted via Django, and on_delete cascades to remove rows linked to the user
+    by foreign keys (such as profiles, API tokens, django-allauth email addresses, comments).
+2. Some private data that is not autodeleted by Django when the user is deleted is manually removed
+    (sessions and form submissions) or replaced (view restriction passwords).
 
-Wagtail content like pages, images, documents is kept as is.
+Wagtail content like pages, images, documents are kept as they are. History entries, workflow
+review comments, revisions and ``uploaded_by`` on dashboard data are also kept as they are.
+For more details on what we have decided to keep and not keep, see
+ADR 0017: doc/architecture/decisions/0017-scrubbed-database-snapshots.md
 
-Run as a single transaction with check_for_leftovers() used as a guard at the end
-to catch any remaining personal data.
+Runs as a single transaction with check_for_leftovers() used as a guard at the end
+to help validate the data has been removed.
 """
 
 from __future__ import annotations
 
+import secrets
+
+from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
-from django.db.models import ForeignKey
 from wagtail.contrib.forms.models import FormSubmission
-from wagtail.models import (
-    CollectionViewRestriction,
-    ModelLogEntry,
-    PageLogEntry,
-    PageViewRestriction,
-    Revision,
-    TaskState,
-)
+from wagtail.models import APIToken, CollectionViewRestriction, PageViewRestriction
 
-from cms.snippets.dashboard_data import DashboardData
+# These models put pages and collections behind a password, which is stored in plaintext in the db.
+VIEW_RESTRICTIONS = (PageViewRestriction, CollectionViewRestriction)
+
+# Future-proofing: allauth apps we may enable later (MFA, user sessions, OIDC) and their
+# db models that contain personal/private data.
+# If their app is installed, the leftover check also requires these to be empty.
+FUTURE_ALLAUTH_MODELS = {
+    "allauth.mfa": ["mfa.Authenticator"],
+    "allauth.usersessions": ["usersessions.UserSession"],
+    "allauth.socialaccount": [
+        "socialaccount.SocialAccount",
+        "socialaccount.SocialToken",
+        "socialaccount.SocialApp",
+    ],
+}
 
 
 class Command(BaseCommand):
-    """Deletes all users and personal data from a copy of the database."""
+    """Deletes all users and personal/private data from a copy of the database."""
 
-    help = "Delete all users and personal data from a copy of the database."
+    help = (
+        "Delete all users, sessions, form submissions, and replace view-restriction passwords,"
+        " in a copy of the database. History, revisions and workflow review comments are kept."
+    )
 
     def handle(self, *args, **options) -> None:
         """Scrub the database in one transaction, then check for leftovers."""
         name = connection.settings_dict["NAME"]
         if not name.endswith("_scrub"):
             raise CommandError(
-                f'Refusing to scrub database "{name}": scrubbing only runs on a copy whose'
-                ' name ends with "_scrub".'
+                f'Refusing to scrub the database "{name}": scrubbing is only allowed on a database '
+                'whose name ends with "_scrub".'
             )
 
         with transaction.atomic():
-            user_model = get_user_model()
-            former_values = set()
-            for username, email in user_model.objects.values_list("username", "email"):
-                former_values.add(username.lower())
-                if email:
-                    former_values.add(email.lower())
+            original_passwords = self.view_restriction_passwords()
+            self.delete_users(get_user_model())
+            self.delete_sessions()
+            self.delete_form_submissions()
+            self.replace_view_restriction_passwords()
+            self.delete_social_apps()
 
-            self.delete_users(user_model)
-            self.scrub_private_values()
-            self.scrub_revisions(user_model)
+            self.check_for_leftovers(original_passwords)
 
-            self.check_for_leftovers(former_values)
+        self.stdout.write("Scrubbing completed successfully.")
 
     def delete_users(self, user_model: type) -> None:
-        """Delete all users, and through ``on_delete`` the rows that only exist for them."""
+        """Delete all users via Django.
+
+        This will cascade and delete or nullify many User related entries.
+        """
         _, deleted = user_model.objects.all().delete()
         self.stdout.write(f"Deleted {deleted.get(user_model._meta.label, 0)} users, and with them:")
         for label, count in sorted(deleted.items()):
             if label != user_model._meta.label and count:
                 self.stdout.write(f"  {label}: {count}")
 
-    def scrub_private_values(self) -> None:
-        """Manually remove private/personal values that are not removed by removing the user."""
-        PageLogEntry.objects.all().delete()
-        ModelLogEntry.objects.all().delete()
+    def delete_sessions(self) -> None:
+        """Delete all sessions."""
         Session.objects.all().delete()
-        DashboardData.objects.update(uploaded_by="")
-        TaskState.objects.update(comment="")
+
+    def delete_form_submissions(self) -> None:
+        """Delete what visitors typed into forms."""
         FormSubmission.objects.all().delete()
-        # used by wagtail for private pages, password's stored as plaintext in the db
-        for restriction in (PageViewRestriction, CollectionViewRestriction):
-            restriction.objects.filter(restriction_type=restriction.PASSWORD).update(
-                password="scrubbed"  # noqa: S106
-            )
 
-    def scrub_revisions(self, user_model: type) -> None:
-        """Remove users, uploaders and comments from revisions.
-
-        Revisions are JSON copies of objects, so they still hold the deleted
-        users' IDs (e.g. a page's owner), which would break reverting to them,
-        plus the uploader's username and the comments saved with each revision.
-        """
-        user_fields = {
-            field.name
-            for model in apps.get_models()
-            for field in model._meta.concrete_fields
-            if isinstance(field, ForeignKey) and field.related_model is user_model
+    def view_restriction_passwords(self) -> set[str]:
+        """Passwords of all password-type view restrictions."""
+        return {
+            password
+            for restriction in VIEW_RESTRICTIONS
+            for password in restriction.objects.filter(
+                restriction_type=restriction.PASSWORD
+            ).values_list("password", flat=True)
         }
-        replacements = dict.fromkeys(user_fields)
-        replacements |= {"uploaded_by": "", "wagtail_admin_comments": []}
 
-        revisions = list(
-            Revision.objects.filter(content__has_any_keys=list(replacements)).only("content")
-        )
-        for revision in revisions:
-            # Only the keys a revision has, so no new keys are added
-            revision.content.update(
-                {key: value for key, value in replacements.items() if key in revision.content}
-            )
-        Revision.objects.bulk_update(revisions, ["content"], batch_size=500)
+    def replace_view_restriction_passwords(self) -> None:
+        """Give each password-type view restriction its own random password.
 
-    def check_for_leftovers(self, former_values: set[str]) -> None:
-        """Fail if a text value, or a string inside JSON, equals a former username or email.
-
-        Code that copies account data copies whole values (e.g. ``uploaded_by``).
-        Names or emails *within* longer text are editorial content, which is
-        kept as it is, so they aren't searched for.
+        Wagtail stores these passwords as plaintext.
         """
-        # These are common (local) usernames that could accidentally appear as ordinary content
-        values_to_check = sorted(former_values - {"root", "admin"})
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c"
-                " JOIN information_schema.tables t USING (table_schema, table_name)"
-                " WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'"
-                " AND c.data_type IN ('character varying', 'text', 'json', 'jsonb')"
-                " ORDER BY c.table_name, c.column_name"
+        for restriction in VIEW_RESTRICTIONS:
+            restrictions = list(
+                restriction.objects.filter(restriction_type=restriction.PASSWORD).only("password")
             )
-            columns = cursor.fetchall()
+            for row in restrictions:
+                row.password = secrets.token_urlsafe()
+            restriction.objects.bulk_update(restrictions, ["password"])
 
-            leftovers = []
-            for table, column, data_type in columns:
-                # Table and column names come from information_schema, not from input
-                if data_type in ("json", "jsonb"):
-                    match = (
-                        "EXISTS (SELECT 1"  # noqa: S608
-                        f" FROM jsonb_path_query(t.\"{column}\"::jsonb, 'strict $.**') j"
-                        " WHERE jsonb_typeof(j) = 'string' AND lower(j #>> '{}') = ANY(%s))"
-                    )
-                else:
-                    match = f'lower(t."{column}") = ANY(%s)'
-                query = f'SELECT count(*) FROM "{table}" t WHERE {match}'  # noqa: S608
-                cursor.execute(query, [values_to_check])
-                (found,) = cursor.fetchone()
-                if found:
-                    leftovers.append(f"{table}.{column} ({found} rows)")
+    def delete_social_apps(self) -> None:
+        """Delete OIDC client secrets, as deleting users doesn't remove ``SocialApp``.
 
-        self.stdout.write(f"Leftover check: looked for {len(values_to_check)} usernames/emails")
+        NOTE: This is future proofing. Once ``allauth.socialaccount`` is installed, we can
+        drop the if statement and just delete the model, like other models.
+        """
+        if apps.is_installed("allauth.socialaccount"):
+            apps.get_model("socialaccount.SocialApp").objects.all().delete()
+
+    def check_for_leftovers(self, original_passwords: set[str]) -> None:
+        """Fail if any of the models to check still have rows, or a password is unchanged."""
+        models_to_check = [get_user_model(), Session, APIToken, EmailAddress, FormSubmission]
+        for app, labels in FUTURE_ALLAUTH_MODELS.items():
+            if apps.is_installed(app):
+                models_to_check += [apps.get_model(label) for label in labels]
+
+        leftovers = []
+        for model in models_to_check:
+            if model.objects.exists():
+                leftovers.append(model._meta.label)
+
+        if self.view_restriction_passwords() & original_passwords:
+            leftovers.append("view-restriction passwords")
+
         if leftovers:
-            raise CommandError(
-                "Former usernames or emails are still in: " + ", ".join(leftovers) + "."
-            )
+            raise CommandError("Personal data is still in: " + ", ".join(leftovers) + ".")
+        self.stdout.write("Leftover check passed: no personal data found.")

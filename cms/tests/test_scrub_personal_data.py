@@ -4,6 +4,7 @@ from datetime import timedelta
 from io import StringIO
 from unittest import mock
 
+from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -33,6 +34,7 @@ from wagtail.models import (
 )
 from wagtail.users.models import UserProfile
 
+from cms.management.commands.scrub_personal_data import FUTURE_ALLAUTH_MODELS, Command
 from cms.pages import BasicPage
 from cms.snippets.dashboard_data import DashboardData
 from cms.tests.utils import create_test_image
@@ -61,6 +63,9 @@ class ScrubTestCase(TestCase):
         cls.group = Group.objects.create(name="Scrub editors")
         cls.editor.groups.add(cls.group)
         UserProfile.get_for_user(cls.editor)
+        EmailAddress.objects.create(
+            user=cls.editor, email="scrubtest@example.com", verified=True, primary=True
+        )
 
         # Content: a page owned and locked by the editor, and an uploaded image
         cls.page = BasicPage(title="Scrub test", slug="scrub-test", owner=cls.editor)
@@ -120,9 +125,6 @@ class ScrubTestCase(TestCase):
             content={"dashboard_title": "Cases", "uploaded_by": "scrubtest"},
             user=cls.editor,
         )
-        cls.plain_revision = Revision.objects.create(
-            **revision_fields, content={"dashboard_title": "Cases", "data": {"figure": 1}}
-        )
 
         # Values that don't refer to a user but are private
         Session.objects.create(
@@ -163,6 +165,7 @@ class DeleteUsersTests(ScrubTestCase):
         self.assertIn("wagtailcore.Comment: 1", output)
         self.assertIn("wagtailcore.PageSubscription: 1", output)
         self.assertIn("wagtailusers.UserProfile:", output)
+        self.assertIn("account.EmailAddress: 1", output)
 
     def test_deletes_rows_that_only_exist_for_users(self):
         """Profiles, comments, replies, subscriptions and group memberships are gone."""
@@ -173,6 +176,12 @@ class DeleteUsersTests(ScrubTestCase):
         self.assertFalse(CommentReply.objects.exists())
         self.assertFalse(PageSubscription.objects.exists())
         self.assertFalse(User.groups.through.objects.exists())
+
+    def test_deletes_email_addresses(self):
+        """django-allauth email addresses are deleted through ``on_delete``."""
+        scrub()
+
+        self.assertFalse(EmailAddress.objects.exists())
 
     def test_keeps_content_without_its_users(self):
         """Pages, images and groups stay; their user references are emptied."""
@@ -189,16 +198,6 @@ class DeleteUsersTests(ScrubTestCase):
 class PrivateValuesTests(ScrubTestCase):
     """Private values that deleting users doesn't reach."""
 
-    def test_deletes_log_entries(self):
-        """Wagtail's history (users and comment copies) is deleted."""
-        self.assertTrue(PageLogEntry.objects.exists())
-        self.assertTrue(ModelLogEntry.objects.exists())
-
-        scrub()
-
-        self.assertFalse(PageLogEntry.objects.exists())
-        self.assertFalse(ModelLogEntry.objects.exists())
-
     def test_deletes_sessions(self):
         """Sessions are deleted."""
         scrub()
@@ -211,30 +210,22 @@ class PrivateValuesTests(ScrubTestCase):
 
         self.assertFalse(FormSubmission.objects.exists())
 
-    def test_clears_dashboard_data_uploader(self):
-        """The uploader's username, stored as text, is cleared; the data stays."""
-        scrub()
-
-        self.dashboard_data.refresh_from_db()
-        self.assertEqual(self.dashboard_data.uploaded_by, "")
-        self.assertEqual(self.dashboard_data.dashboard_title, "Cases")
-
-    def test_clears_workflow_review_comments(self):
-        """Task states stay, without their comments."""
-        self.assertTrue(TaskState.objects.exists())
-
-        scrub()
-
-        self.assertFalse(TaskState.objects.exclude(comment="").exists())
-
     def test_replaces_view_restriction_passwords(self):
-        """Password restrictions keep restricting, with a placeholder password."""
+        """Each password restriction gets its own new random password, different on each run."""
         scrub()
 
         self.page_restriction.refresh_from_db()
-        self.assertEqual(self.page_restriction.password, "scrubbed")
         self.collection_restriction.refresh_from_db()
-        self.assertEqual(self.collection_restriction.password, "scrubbed")
+        first_run = {self.page_restriction.password, self.collection_restriction.password}
+        self.assertEqual(len(first_run), 2)
+        self.assertFalse(first_run & {"page secret", "collection secret", ""})
+
+        scrub()
+
+        self.page_restriction.refresh_from_db()
+        self.collection_restriction.refresh_from_db()
+        second_run = {self.page_restriction.password, self.collection_restriction.password}
+        self.assertFalse(first_run & second_run)
 
     def test_leaves_other_view_restrictions_alone(self):
         """A login restriction has no password and is left as it is."""
@@ -244,52 +235,54 @@ class PrivateValuesTests(ScrubTestCase):
         self.assertEqual(self.login_restriction.password, "")
 
 
-class RevisionTests(ScrubTestCase):
-    """Users, uploaders and comments are removed from revisions."""
+class KeptTests(ScrubTestCase):
+    """History, review comments, uploaders and revisions are kept as they are."""
 
-    def test_removes_users_and_comments_from_page_revisions(self):
-        """The owner, lock and comments are emptied; the content stays."""
-        content = self.page_revision.content
-        self.assertEqual(content["owner"], self.editor.pk)
-        self.assertEqual(content["locked_by"], self.editor.pk)
-        self.assertEqual(content["wagtail_admin_comments"][0]["text"], "private admin comment")
+    def test_keeps_log_entries(self):
+        """History is kept, and shows a deleted user instead of the editor."""
+        page_entries = PageLogEntry.objects.count()
+        model_entries = ModelLogEntry.objects.count()
+        self.assertTrue(page_entries)
+        self.assertTrue(
+            ModelLogEntry.objects.filter(object_id=str(self.editor.pk), action="wagtail.create")
+        )
 
         scrub()
 
+        self.assertEqual(PageLogEntry.objects.count(), page_entries)
+        self.assertEqual(ModelLogEntry.objects.count(), model_entries)
+        # Wagtail's history views load the user with select_related, as here
+        entry = PageLogEntry.objects.select_related("user").get(action="wagtail.workflow.reject")
+        self.assertEqual(entry.user_display_name, f"user {self.reviewer.pk} (deleted)")
+
+    def test_keeps_workflow_review_comments(self):
+        """Task states keep their comments."""
+        scrub()
+
+        self.assertFalse(TaskState.objects.exclude(comment="private review comment").exists())
+
+    def test_keeps_dashboard_data_uploader(self):
+        """The uploader's username, stored as text, is kept."""
+        scrub()
+
+        self.dashboard_data.refresh_from_db()
+        self.assertEqual(self.dashboard_data.uploaded_by, "scrubtest")
+
+    def test_keeps_revision_content(self):
+        """Revision content is unchanged, including the owner and saved comments."""
         self.page_revision.refresh_from_db()
-        content = self.page_revision.content
-        self.assertIsNone(content["owner"])
-        self.assertIsNone(content["locked_by"])
-        self.assertEqual(content["wagtail_admin_comments"], [])
-        self.assertEqual(content["title"], "Scrub test")
-
-    def test_page_revision_can_still_be_loaded(self):
-        """Reverting needs the revision as a page, without pointing at deleted users."""
-        scrub()
-
-        self.page_revision.refresh_from_db()
-        page = self.page_revision.as_object()
-        self.assertEqual(page.title, "Scrub test")
-        self.assertIsNone(page.owner)
-
-    def test_clears_uploader_in_snippet_revisions(self):
-        """The dashboard data uploader is cleared in its revisions too."""
-        scrub()
-
         self.dashboard_revision.refresh_from_db()
-        self.assertEqual(self.dashboard_revision.content["uploaded_by"], "")
-
-    def test_adds_no_keys(self):
-        """Only keys a revision already has are replaced."""
-        page_keys = set(self.page_revision.content)
-        plain_content = self.plain_revision.content
+        page_content = self.page_revision.content
+        self.assertEqual(page_content["owner"], self.editor.pk)
+        self.assertEqual(page_content["wagtail_admin_comments"][0]["text"], "private admin comment")
+        dashboard_content = self.dashboard_revision.content
 
         scrub()
 
         self.page_revision.refresh_from_db()
-        self.assertEqual(set(self.page_revision.content), page_keys)
-        self.plain_revision.refresh_from_db()
-        self.assertEqual(self.plain_revision.content, plain_content)
+        self.assertEqual(self.page_revision.content, page_content)
+        self.dashboard_revision.refresh_from_db()
+        self.assertEqual(self.dashboard_revision.content, dashboard_content)
 
     def test_empties_the_revision_author(self):
         """Who saved each revision is emptied through ``on_delete``."""
@@ -299,61 +292,50 @@ class RevisionTests(ScrubTestCase):
 
 
 class LeftoverCheckTests(ScrubTestCase):
-    """The check at the end fails, and undoes the scrub, if account data is left."""
+    """The check at the end fails, and undoes the scrub, if personal data is left."""
 
     def assert_nothing_scrubbed(self) -> None:
         """Everything the scrub would have changed is as it was before."""
         self.assertEqual(User.objects.count(), 2)
         self.assertTrue(Session.objects.exists())
-        self.assertTrue(PageLogEntry.objects.exists())
-        self.page_revision.refresh_from_db()
-        self.assertEqual(self.page_revision.content["owner"], self.editor.pk)
-        self.dashboard_data.refresh_from_db()
-        self.assertEqual(self.dashboard_data.uploaded_by, "scrubtest")
+        self.assertTrue(EmailAddress.objects.exists())
+        self.page_restriction.refresh_from_db()
+        self.assertEqual(self.page_restriction.password, "page secret")
+        self.collection_restriction.refresh_from_db()
+        self.assertEqual(self.collection_restriction.password, "collection secret")
 
     def test_passes_after_a_full_scrub(self):
-        """With everything scrubbed, nothing is left; the output says what was checked."""
+        """With everything scrubbed, the check passes."""
         output = scrub()
 
-        self.assertIn("Leftover check: looked for 4 usernames/emails", output)
+        self.assertIn("Leftover check passed", output)
 
-    def test_fails_on_a_username_in_a_text_column(self):
-        """A text value equal to a former username fails and rolls back."""
-        BasicPage.objects.filter(pk=self.page.pk).update(seo_title="scrubtest")
-
-        with self.assertRaisesMessage(CommandError, "wagtailcore_page.seo_title (1 rows)"):
+    def test_fails_if_a_session_is_left(self):
+        """A session left behind fails and rolls back."""
+        with (
+            mock.patch.object(Command, "delete_sessions"),
+            self.assertRaisesMessage(CommandError, "sessions.Session"),
+        ):
             scrub()
         self.assert_nothing_scrubbed()
 
-    def test_fails_on_an_email_nested_in_json(self):
-        """A string anywhere inside JSON equal to a former email fails, ignoring case."""
-        content = {**self.page_revision.content, "body": [{"value": "Reviewer@Example.com"}]}
-        Revision.objects.filter(pk=self.page_revision.pk).update(content=content)
-
-        with self.assertRaisesMessage(CommandError, "wagtailcore_revision.content (1 rows)"):
+    def test_fails_if_a_user_is_left(self):
+        """A user left behind fails and rolls back."""
+        with (
+            mock.patch.object(Command, "delete_users"),
+            self.assertRaisesMessage(CommandError, User._meta.label),
+        ):
             scrub()
         self.assert_nothing_scrubbed()
 
-    def test_ignores_usernames_within_longer_text(self):
-        """Names or emails inside longer text are editorial content."""
-        BasicPage.objects.filter(pk=self.page.pk).update(
-            seo_title="Questions? Email scrubtest@example.com"
-        )
-
-        scrub()
-
-        self.assertFalse(User.objects.exists())
-
-    def test_ignores_root_and_admin(self):
-        """The usernames "root" and "admin" also name ordinary content."""
-        User.objects.create_user("root")
-        User.objects.create_user("admin")
-        BasicPage.objects.filter(pk=self.page.pk).update(seo_title="Admin")
-
-        output = scrub()
-
-        self.assertFalse(User.objects.exists())
-        self.assertIn("looked for 4 usernames/emails", output)
+    def test_fails_if_a_view_restriction_password_is_unchanged(self):
+        """A password left with its original value fails and rolls back."""
+        with (
+            mock.patch.object(Command, "replace_view_restriction_passwords"),
+            self.assertRaisesMessage(CommandError, "view-restriction passwords"),
+        ):
+            scrub()
+        self.assert_nothing_scrubbed()
 
 
 class DatabaseNameTests(ScrubTestCase):
@@ -361,7 +343,7 @@ class DatabaseNameTests(ScrubTestCase):
 
     def test_refuses_other_databases(self):
         """On any other database, nothing is changed."""
-        with self.assertRaisesMessage(CommandError, "Refusing to scrub database"):
+        with self.assertRaisesMessage(CommandError, "Refusing to scrub the database"):
             call_command("scrub_personal_data", stdout=StringIO())
 
         self.assertEqual(User.objects.count(), 2)
@@ -371,18 +353,38 @@ class DatabaseNameTests(ScrubTestCase):
 class UserForeignKeyTests(SimpleTestCase):
     """Deleting users only works if every reference to them allows it."""
 
-    def test_user_foreign_keys_cascade_or_set_null(self):
-        """A new PROTECT or DO_NOTHING reference would break or escape the scrub.
+    def test_user_foreign_keys_allow_deleting_users(self):
+        """A new PROTECT reference would break the scrub.
 
-        Wagtail's log entries use DO_NOTHING, but the command deletes them.
+        DO_NOTHING is only allowed without a database constraint (Wagtail's log
+        entries), as with one, deleting users would fail.
         """
-        deleted_by_the_command = {PageLogEntry, ModelLogEntry}
         for model in apps.get_models():
-            if model in deleted_by_the_command:
-                continue
             for field in model._meta.concrete_fields:
                 if isinstance(field, models.ForeignKey) and field.related_model is User:
                     with self.subTest(field=f"{model._meta.label}.{field.name}"):
-                        self.assertIn(
-                            field.remote_field.on_delete, (models.CASCADE, models.SET_NULL)
-                        )
+                        on_delete = field.remote_field.on_delete
+                        if on_delete is models.DO_NOTHING:
+                            self.assertFalse(field.db_constraint)
+                        else:
+                            self.assertIn(on_delete, (models.CASCADE, models.SET_NULL))
+
+
+class FutureAllauthModelsTests(SimpleTestCase):
+    """The future allauth models are listed correctly, so they aren't skipped once installed."""
+
+    def test_labels_belong_to_their_app(self):
+        """Each label's app label matches the app it's listed under."""
+        for app, labels in FUTURE_ALLAUTH_MODELS.items():
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertEqual(label.split(".")[0], app.split(".")[-1])
+
+    def test_installed_apps_models_exist(self):
+        """Once an app is installed, each of its labels resolves to a model."""
+        for app, labels in FUTURE_ALLAUTH_MODELS.items():
+            if not apps.is_installed(app):
+                continue
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertTrue(apps.get_model(label))
