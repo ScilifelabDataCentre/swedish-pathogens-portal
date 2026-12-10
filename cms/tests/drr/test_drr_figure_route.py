@@ -11,6 +11,7 @@ standing — and that the page shows each radar once, picker beside it.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import polars as pl
@@ -21,6 +22,7 @@ from django.utils.html import escape
 from cms.pages.drr_dataset import _RADAR_FIGURES, _SWAPPED_RADAR_CAPTION, DrrDatasetPage
 from cms.snippets.drr_dataset_data import DrrDatasetData
 from cms.tests.drr.test_drr_dataset_page import DrrDatasetPageTestCase
+from cms.tests.drr.test_drr_table import page_table
 from cms.tests.utils import create_test_image, use_temp_media_root
 from dashboard_visualisation.drr import artefact_key
 
@@ -60,6 +62,16 @@ CONTROL_RADAR_ON_DISK = {
     "data": [{"type": "scatterpolar", "r": [3.0], "theta": ["DNA I"]}],
     "layout": {"title": {"text": "Radar: [stau] (control) vs infected DMSO baseline"}},
 }
+
+POOLED_HEADING = "All treated compounds, pooled"
+REFERENCE_HEADING = "Reference: feature groups changed by infection"
+REFERENCE_NOTE = "This radar is fixed: choosing a compound does not change it."
+COMPOUND_NOTE = "This radar changes with the compound you choose."
+RADAR_BOX = 'class="plotly-figure mx-auto aspect-[4/3] w-full max-w-[36rem]"'
+INTRO = (
+    "Each radar shows how far groups of cell features move from the infected DMSO control "
+    "wells: the further out, the larger the change."
+)
 
 COMPOUND_INDEX_ROWS = {
     "cbkid": ["CBK1", "CBK2", "[stau]"],
@@ -161,7 +173,31 @@ class DrrFigureRouteTests(DrrFigureRouteTestCase):
         self.assertIn(_RADAR_FIGURES[0]["alt_text"], body)
         self.assertIn(escape(_SWAPPED_RADAR_CAPTION), body)
         self.assertNotIn(_RADAR_FIGURES[0]["caption"], body)
-        self.assertIn(f"{_RADAR_FIGURES[0]['height']}px", body)
+        self.assertIn(RADAR_BOX, body)
+
+    def test_a_radar_fills_its_box_without_its_stored_title_or_legend(self) -> None:
+        """A radar is a circle, so a fixed height and wide margins shrank it to a dot.
+
+        The heading names the radar and the caption its population, so the
+        title and the single-entry legend inside the chart only take its room.
+        """
+        body = self.figure(cbkid="CBK1").content.decode()
+        plot = json.loads(
+            re.search(
+                r"Plotly\.newPlot\(\s*\"[^\"]+\",\s*(\[.*?\]),\s*(\{.*?\}),\s*\{\"responsive\"",
+                body,
+                re.S,
+            ).group(2)
+        )
+
+        self.assertIn(RADAR_BOX, body)
+        self.assertNotIn(
+            'style="height:', body[body.index(RADAR_BOX) - 200 : body.index(RADAR_BOX)]
+        )
+        self.assertFalse(plot["showlegend"])
+        self.assertEqual(plot["title"]["text"], "")
+        self.assertEqual(plot["margin"], {"l": 64, "r": 64, "t": 20, "b": 20})
+        self.assertEqual(plot["meta"]["caveat"], RADAR_CAVEAT)
 
     def test_the_swapped_figure_carries_its_basis_caveat_as_page_text(self) -> None:
         """The qualification survives the swap, and as wrapping text rather than chart ink.
@@ -183,16 +219,64 @@ class DrrFigureRouteTests(DrrFigureRouteTestCase):
 
         self.assertNotContains(response, "text-sm text-pp-dark-grey mt-2")
 
-    def test_no_compound_is_404(self) -> None:
-        """The route serves the per-compound set only; the defaults are on the page."""
+    def test_no_compound_serves_the_pooled_radar(self) -> None:
+        """The picker's first option asks for no compound, which brings the default back."""
+        for params in ({}, {"cbkid": "  "}):
+            with self.subTest(params=params):
+                response = self.figure(**params)
+                body = response.content.decode()
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIn('id="drr-radar-radar_compound"', body)
+                self.assertIn(POOLED_HEADING, body)
+                self.assertIn(_RADAR_FIGURES[0]["caption"], body)
+                self.assertNotIn(escape(_SWAPPED_RADAR_CAPTION), body)
+                self.assertInHTML(
+                    '<span id="drr-radar-status" hx-swap-oob="innerHTML">'
+                    "Showing the radar for all treated compounds, pooled.</span>",
+                    body,
+                )
+
+    def test_no_compound_is_404_without_a_pooled_radar(self) -> None:
+        """With no default on the snippet there is nothing to bring back."""
+        self.data.data = {"pca": SNIPPET_FIGURES["pca"]}
+        self.data.save()
+
         self.assertEqual(self.figure().status_code, 404)
-        self.assertEqual(self.figure(cbkid="  ").status_code, 404)
+
+    def test_the_swapped_figure_names_its_compound(self) -> None:
+        """The heading and the alt text both say whose radar is shown."""
+        body = self.figure(cbkid="CBK1").content.decode()
+
+        self.assertIn("Chosen compound: Remdesivir (CBK1)", body)
+        self.assertNotIn(POOLED_HEADING, body)
+        self.assertIn(f'aria-label="{_RADAR_FIGURES[0]["alt_text"]}, for Remdesivir (CBK1)"', body)
+
+    def test_the_swap_announces_its_compound_out_of_band(self) -> None:
+        """The status line sits outside the figure, so only its text is replaced."""
+        self.assertInHTML(
+            '<span id="drr-radar-status" hx-swap-oob="innerHTML">'
+            "Showing the radar for Remdesivir (CBK1).</span>",
+            self.figure(cbkid="CBK1").content.decode(),
+        )
+
+    def test_the_heading_sits_outside_the_chart_image(self) -> None:
+        """``role="img"`` hides its children from screen readers, so the heading precedes it."""
+        body = self.figure(cbkid="CBK1").content.decode()
+
+        self.assertLess(body.index("Chosen compound:"), body.index('role="img"'))
+        self.assertNotIn("<h3", body[body.index("<figure") : body.index("</figure>")])
 
     def test_the_route_serves_no_other_figure(self) -> None:
         """A ``figure_id`` names nothing any more: the route is the compound radar's alone."""
         for figure_id in ("pca", "radar_infected", "../summary"):
             with self.subTest(figure_id=figure_id):
-                self.assertEqual(self.figure(figure_id=figure_id).status_code, 404)
+                body = self.figure(figure_id=figure_id).content.decode()
+
+                self.assertIn('id="drr-radar-radar_compound"', body)
+                self.assertIn(POOLED_HEADING, body)
+                self.assertNotIn('id="drr-radar-radar_infected"', body)
+                self.assertNotIn('id="drr-pca"', body)
 
 
 class DrrRadarSetRouteTests(DrrFigureRouteTestCase):
@@ -316,18 +400,107 @@ class DrrRadarPartialTests(DrrFigureRouteTestCase):
         self.assertIn(self.page.url + "figure/", body)
         self.assertNotIn('name="figure_id"', body)
 
-    def test_the_picker_sits_with_the_radars_after_the_editorial_content(self) -> None:
-        """PCA, then the radar section: its picker, the compound radar, the infected radar."""
+    def test_the_radars_sit_after_the_table_and_before_the_downloads(self) -> None:
+        """PCA, table, then the radar section, then the downloads."""
+        page_table().write_parquet(self.artefacts / "table.parquet")
+        (self.artefacts / "features.csv").write_text("cbkid\n", encoding="utf-8")
+
         body = self.page_body()
 
         positions = [
             body.index('id="drr-pca"'),
+            body.index('id="drr-compound-table-heading"'),
             body.index('id="drr-radars-heading"'),
+            body.index(INTRO),
             body.index('id="drr-radar-compound"'),
+            body.index('id="drr-radars-grid"'),
             body.index('id="drr-radar-radar_compound"'),
             body.index('id="drr-radar-radar_infected"'),
+            body.index('id="drr-downloads-heading"'),
         ]
         self.assertEqual(positions, sorted(positions))
+
+    def test_without_a_table_the_radars_sit_straight_before_the_downloads(self) -> None:
+        """No table: the radars still come last before the downloads."""
+        (self.artefacts / "features.csv").write_text("cbkid\n", encoding="utf-8")
+
+        body = self.page_body()
+
+        self.assertNotIn('id="drr-compound-table-heading"', body)
+        self.assertLess(body.index('id="drr-pca"'), body.index('id="drr-radars-heading"'))
+        self.assertLess(
+            body.index('id="drr-radar-radar_infected"'), body.index('id="drr-downloads-heading"')
+        )
+
+    def test_both_radars_share_one_two_column_grid_compound_first(self) -> None:
+        """Side by side from ``xl``, stacked below it, the compound radar first either way.
+
+        Not from ``lg``: at 1024 px each radar's column is too narrow to read it.
+        """
+        body = self.page_body()
+        grid = re.search(r'<div id="drr-radars-grid" class="([^"]*)">', body)
+
+        self.assertIsNotNone(grid)
+        self.assertEqual(
+            grid.group(1).split(), ["mt-6", "grid", "grid-cols-1", "gap-10", "xl:grid-cols-2"]
+        )
+        inside = body[grid.end() :]
+        self.assertLess(
+            inside.index('id="drr-radar-radar_compound"'),
+            inside.index('id="drr-radar-radar_infected"'),
+        )
+
+    def test_the_picker_applies_on_change_without_a_button(self) -> None:
+        """Like the portal's other filters; a later choice cancels an earlier one in flight."""
+        body = self.page_body()
+        form = re.search(r"<form[^>]*#drr-radar-radar_compound[^>]*>.*?</form>", body, re.S)
+
+        self.assertIsNotNone(form)
+        self.assertIn('hx-trigger="change"', form.group(0))
+        self.assertIn('hx-sync="this:replace"', form.group(0))
+        self.assertNotIn("<button", form.group(0))
+        self.assertNotIn("Show radar", body)
+
+    def test_the_picker_starts_on_the_pooled_view_with_a_visible_label(self) -> None:
+        """Its first option is the default radar, so choosing can always go back."""
+        body = self.page_body()
+        select = body[body.index('<select id="drr-radar-compound"') :]
+
+        self.assertLess(
+            select.index("All treated compounds (pooled)"), select.index("Remdesivir (CBK1)")
+        )
+        self.assertInHTML('<option value="" selected>All treated compounds (pooled)</option>', body)
+        self.assertInHTML(
+            '<label for="drr-radar-compound" class="text-sm font-semibold text-pp-almost-black">'
+            "Compound</label>",
+            body,
+        )
+
+    def test_each_radar_has_a_heading_and_the_reference_says_it_is_fixed(self) -> None:
+        """Each heading inside its swap target, outside the chart image, the note under it."""
+        body = self.page_body()
+
+        positions = [
+            body.index('id="drr-radar-radar_compound"'),
+            body.index(POOLED_HEADING),
+            body.index(COMPOUND_NOTE),
+            body.index('id="drr-radar-radar_infected"'),
+            body.index(REFERENCE_HEADING),
+            body.index(REFERENCE_NOTE),
+        ]
+        self.assertEqual(positions, sorted(positions))
+        for figure in re.findall(r"<figure.*?</figure>", body, re.S):
+            self.assertNotIn("<h3", figure)
+
+    def test_the_status_line_starts_empty_outside_the_figures(self) -> None:
+        """Loading the page announces nothing; the region survives every swap."""
+        body = self.page_body()
+
+        self.assertInHTML(
+            '<p id="drr-radar-status" class="sr-only" role="status" aria-live="polite"></p>',
+            body,
+        )
+        self.assertLess(body.index('id="drr-radar-status"'), body.index('id="drr-radars-grid"'))
 
     def test_each_radar_s_caption_sits_under_its_plot_before_the_caveat(self) -> None:
         """The caption says which population is plotted, so it follows the chart directly."""

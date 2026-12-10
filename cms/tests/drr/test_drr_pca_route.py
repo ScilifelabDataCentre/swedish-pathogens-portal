@@ -50,7 +50,6 @@ from cms.tests.utils import create_test_image, use_temp_media_root
 from dashboard_visualisation.drr import artefact_key
 from dashboard_visualisation.drr.channels import channel_map, figure_feature_columns
 from dashboard_visualisation.drr.figures import (
-    _PCA_COLOUR_BAR_ROOM,
     NEAR_EMPTY_NUCLEI_THRESHOLD,
     PCA_ANTIVIRAL_COLOUR,
     PCA_COLOURINGS,
@@ -247,8 +246,7 @@ class DrrPcaColouringTests(SimpleTestCase):
     def test_every_view_shares_the_fit_the_axes_and_the_layout(self) -> None:
         """One fit: the same layout, axis shares and subtitle, and the same wells drawn.
 
-        Only the legend differs: its title names the colouring, and the morphology
-        view's sits one colour bar lower, inside the same pinned margin.
+        Only the legend's title differs: it names the colouring.
         """
         default = self.views[PCA_DEFAULT_COLOURING]
         shared = {key: value for key, value in default["layout"].items() if key != "legend"}
@@ -257,22 +255,12 @@ class DrrPcaColouringTests(SimpleTestCase):
         for colouring, view in self.views.items():
             with self.subTest(colouring=colouring):
                 own = view["layout"]["legend"]
-                drop = _PCA_COLOUR_BAR_ROOM if colouring == "morphology" else 0
                 self.assertEqual(
                     {key: value for key, value in view["layout"].items() if key != "legend"},
                     shared,
                 )
                 self.assertEqual(
-                    {**own, "y": None},
-                    {
-                        **legend,
-                        "title": {**legend["title"], "text": own["title"]["text"]},
-                        "y": None,
-                        "maxheight": legend["maxheight"] - drop,
-                    },
-                )
-                self.assertAlmostEqual(
-                    own["y"] * PCA_FIGURE_HEIGHT, legend["y"] * PCA_FIGURE_HEIGHT - drop
+                    own, {**legend, "title": {**legend["title"], "text": own["title"]["text"]}}
                 )
                 self.assertEqual(
                     sorted(well for trace in _well_traces(view) for well in _well_order(trace)),
@@ -316,17 +304,20 @@ class DrrPcaColouringTests(SimpleTestCase):
             plot_html_from_json(self.views["moa"], height="400px"),
         )
 
-    def test_the_colour_bar_sits_below_the_axis_and_above_the_legend(self) -> None:
-        """Horizontal, under the axis title, so the plot area matches every other view."""
+    def test_the_colour_bar_sits_where_plotly_puts_it(self) -> None:
+        """Upright beside the plot, its title along it, placed by Plotly rather than by us.
+
+        The legend now sits at the figure's foot, so a bar under the axis would
+        need pixel arithmetic to keep out of its way (FREYA-3078).
+        """
         scored = {trace["name"]: trace for trace in self.views["morphology"]["data"]}[
             "Morphology score"
         ]
         bar = scored["marker"]["colorbar"]
 
-        self.assertEqual(bar["orientation"], "h")
-        self.assertEqual((bar["x"], bar["xanchor"], bar["yanchor"]), (0, "left", "top"))
-        self.assertLess(bar["y"], 0)
-        self.assertNotIn("yref", bar)
+        self.assertEqual(bar["title"], {"text": "Morphology score", "side": "right"})
+        for placed_by_us in ("orientation", "x", "y", "xanchor", "yanchor", "yref", "lenmode"):
+            self.assertNotIn(placed_by_us, bar)
 
     def test_marker_size_keeps_encoding_dose(self) -> None:
         """Each treated well keeps the size the default view gives it."""
@@ -889,8 +880,8 @@ class DrrPcaPickerTests(DrrPcaRouteTestCase):
         self.assertIn('<label for="drr-pca-colour"', body)
         self.assertInHTML('<option value="population" selected>Population</option>', body)
 
-    def test_the_pca_sits_after_the_content_and_before_the_radars_and_the_table(self) -> None:
-        """Editorial prose, the PCA with its picker above it, the radars, the compound table."""
+    def test_the_pca_sits_after_the_content_and_before_the_table_and_the_radars(self) -> None:
+        """Editorial prose, the PCA with its picker above it, the compound table, the radars."""
         body = self.page_body()
 
         positions = [
@@ -898,8 +889,8 @@ class DrrPcaPickerTests(DrrPcaRouteTestCase):
             body.index('id="drr-pca-heading"'),
             body.index('id="drr-pca-colour"'),
             body.index('id="drr-pca"'),
-            body.index('id="drr-radars-heading"'),
             body.index('id="drr-compound-table-heading"'),
+            body.index('id="drr-radars-heading"'),
         ]
         self.assertEqual(positions, sorted(positions))
 

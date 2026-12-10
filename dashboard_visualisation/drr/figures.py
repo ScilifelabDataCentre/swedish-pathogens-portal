@@ -136,34 +136,25 @@ PCA_NOT_ANNOTATED = "Not annotated"
 _PCA_MISSING_COLOUR = PCA_POPULATION_COLOURS[TREATMENT_POPULATION]
 _PCA_OTHER_MECHANISMS_COLOUR = "#a8a8a8"
 
-# The page draws the PCA at this height, and the layout is laid out in pixels
-# against it. The margins are pinned so the plot area is the same in every
-# colouring, with or without a compound, and a swap does not move the points.
-# The legend sits below the plot, where its 7 to 20 entries wrap with the width
-# rather than squeezing the plot to a sliver on a narrow screen. Below the plot
-# come the axis's room, then the morphology view's colour bar, then the legend,
-# capped to what is left and scrolling past it.
-PCA_FIGURE_HEIGHT = 880
+# The page draws the PCA at this height. The legend sits at the figure's foot,
+# where its 7 to 20 entries wrap with the width rather than squeezing the plot
+# to a sliver on a narrow screen, and Plotly reserves exactly the room it needs
+# at the reader's width (FREYA-3078): a bottom margin pinned for the longest
+# legend on a phone left a wide empty band under the shorter ones on a desktop.
+# The cost is that the plot is a little shorter in a view with a longer legend.
+# On a phone a long legend is capped to a share of the figure and scrolls.
+PCA_FIGURE_HEIGHT = 800
 _PCA_MARGIN_TOP = 100
-_PCA_MARGIN_BOTTOM = 380
-_PCA_AXIS_ROOM = 60
-_PCA_COLOUR_BAR_ROOM = 80
-_PCA_PLOT_HEIGHT = PCA_FIGURE_HEIGHT - _PCA_MARGIN_TOP - _PCA_MARGIN_BOTTOM
+_PCA_LEGEND_MAX_SHARE = 0.35
 
 # Each compound's morphology score as the compound table shows it, on Plotly's
 # colour-blind-safe sequential scale.
 PCA_MORPHOLOGY_TRACE = "Morphology score"
 _PCA_MORPHOLOGY_COLOURSCALE = "Cividis"
-# Paper-referenced: a container-referenced bar draws its title over itself.
+# Where Plotly puts a colour bar, upright beside the plot: under the axis it
+# would need pixel arithmetic to stay out of the legend's way.
 _PCA_COLOUR_BAR: dict[str, Any] = {
-    "title": {"text": PCA_MORPHOLOGY_TRACE, "side": "top"},
-    "orientation": "h",
-    "x": 0,
-    "xanchor": "left",
-    "y": -(_PCA_AXIS_ROOM + 10) / _PCA_PLOT_HEIGHT,
-    "yanchor": "top",
-    "len": 160,
-    "lenmode": "pixels",
+    "title": {"text": PCA_MORPHOLOGY_TRACE, "side": "right"},
     "thickness": 12,
 }
 
@@ -688,21 +679,18 @@ def _size_key_traces(fit: _PcaFit) -> list[dict[str, Any]]:
     ]
 
 
-def _pca_legend(colouring: str, *, below_colour_bar: bool) -> dict[str, Any]:
-    """Return a view's legend: titled by its colouring, below the plot, in the pinned margin."""
-    top = _PCA_MARGIN_BOTTOM - _PCA_AXIS_ROOM
-    if below_colour_bar:
-        top -= _PCA_COLOUR_BAR_ROOM
+def _pca_legend(colouring: str) -> dict[str, Any]:
+    """Return a view's legend: titled by its colouring, at the figure's foot, sized by Plotly."""
     return {
         "title": {"text": PCA_LEGEND_TITLES[colouring], "side": "top"},
         "orientation": "h",
         "x": 0,
         "xanchor": "left",
         "xref": "container",
-        "y": top / PCA_FIGURE_HEIGHT,
-        "yanchor": "top",
+        "y": 0,
+        "yanchor": "bottom",
         "yref": "container",
-        "maxheight": top,
+        "maxheight": _PCA_LEGEND_MAX_SHARE,
     }
 
 
@@ -759,11 +747,8 @@ def _draw_pca(fit: _PcaFit, treated_traces: list[dict[str, Any]], colouring: str
         title=title,
         xaxis_title=f"PC1 ({fit.explained[0] * 100:.1f}% of the fitted wells' variance)",
         yaxis_title=f"PC2 ({fit.explained[1] * 100:.1f}% of the fitted wells' variance)",
-        legend=_pca_legend(
-            colouring,
-            below_colour_bar=any(trace["marker"].get("showscale") for trace in treated_traces),
-        ),
-        margin={"t": _PCA_MARGIN_TOP, "b": _PCA_MARGIN_BOTTOM},
+        legend=_pca_legend(colouring),
+        margin={"t": _PCA_MARGIN_TOP},
         modebar={"remove": list(PCA_MODEBAR_REMOVED)},
         plot_bgcolor="white",
     )
