@@ -177,7 +177,7 @@ awk '
         print "|---|---:|"
         print "| Number of Pages where broken links were first found | " all_parents_count + 0 " |"
         print "| Total number of broken links | " total_broken_links + 0 " |"
-        print "| Total number of links that could not be verified | " total_unverified_links + 0 " |"
+        print "| Total number of links that could not be verified (_401_ and _403_) | " total_unverified_links + 0 " |"
 
         # Stat for each result group, broken links first.
         for (pass = 0; pass <= 1; pass++) {
