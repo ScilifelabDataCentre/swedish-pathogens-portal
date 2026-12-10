@@ -1186,6 +1186,7 @@ version = "0.1.0"
 source = { virtual = "." }
 default-groups = []
 dependencies = [
+    { name = "cryptography" },
     { name = "django" },
     { name = "django-allauth", extra = ["mfa"] },
     { name = "django-environ" },
@@ -1232,6 +1233,7 @@ prod = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = "==51.0.1" },
     { name = "django", specifier = "==6.1.4" },
     { name = "django-allauth", extras = ["mfa"], specifier = "==65.23.1" },
     { name = "django-environ", specifier = "==0.14.0" },

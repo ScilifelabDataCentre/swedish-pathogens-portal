@@ -146,43 +146,67 @@ class TestEmailChangeTemplate(TestCase):
         self.assertTemplateUsed(response, "account/email_change.html")
 
 
-class TestEmailConfirmTemplate(TestCase):
-    """Test custom django-allauth email confirm template."""
+class TestConfirmEmailVerificationCodeTemplate(TestCase):
+    """Test custom django-allauth confirm email verification code template."""
 
     def test_base_wagtail_admin_template_is_extended(self):
         """Test that the right Wagtail admin template is extended."""
-        password_reset_template = get_template("account/email_confirm.html")
-        extends_node = next(find_nodes(password_reset_template.template.nodelist, ExtendsNode))
+        confirm_email_verification_code_template = get_template(
+            "account/confirm_email_verification_code.html"
+        )
+        extends_node = next(
+            find_nodes(confirm_email_verification_code_template.template.nodelist, ExtendsNode)
+        )
 
         self.assertEqual(extends_node.parent_name.var, "wagtailadmin/admin_base.html")
 
-    def test_urls_in_email_confirm_template(self):
-        """Test that all URL names used in the email confirm template exist."""
-        expected_url_names = {"account_confirm_email", "account_email"}
-        url_names = get_url_names_from_template("account/email_confirm.html")
+    def test_urls_in_confirm_email_verification_code_template(self):
+        """Test that all URL names used in the confirm email verification code template exist."""
+        expected_url_names = {"account_email_verification_sent", "account_logout"}
+        url_names = get_url_names_from_template("account/confirm_email_verification_code.html")
 
         self.assertEqual(expected_url_names, url_names)
         for url_name in url_names:
             with self.subTest(url_name=url_name):
-                if url_name == "account_confirm_email":
-                    self.assertTrue(reverse(url_name, kwargs={"key": "dummy-key"}))
-                else:
-                    self.assertTrue(reverse(url_name))
+                self.assertTrue(reverse(url_name))
 
-    def test_email_confirm_template_used(self):
-        """Test that the custom allauth email confirm template is rendered."""
+    def test_confirm_email_verification_code_form_and_context(self):
+        """Test that the confirm email verification code form and context values are used."""
         test_user = User.objects.create_user(
             username="testuser",
             password="password",  # noqa: S106
-            email="testemailconfirm@example.com",
+            email="testuser1@example.com",
         )
         self.client.force_login(test_user)
-        self.client.post(reverse("account_email"), {"email": test_user.email, "action_send": True})
-        confirm_url = get_url_from_email(self, test_user.email)
-        response = self.client.get(confirm_url, follow=True)
+        response = self.client.post(
+            reverse("account_email"),
+            {"email": test_user.email, "action_send": True},
+            follow=True,
+        )
+        form = response.context["verify_form"]
+
+        self.assertIn("code", form.fields)
+        self.assertRegex(response.content.decode(), r'<input\b[^>]*\bname="code"')
+        self.assertIn("redirect_field", response.context)
+        self.assertIn("can_resend", response.context)
+        self.assertIn("cancel_url", response.context)
+
+    def test_confirm_email_verification_code_template_used(self):
+        """Test that the custom allauth confirm email verification code template is rendered."""
+        test_user = User.objects.create_user(
+            username="testuser",
+            password="password",  # noqa: S106
+            email="testuser2@example.com",
+        )
+        self.client.force_login(test_user)
+        response = self.client.post(
+            reverse("account_email"),
+            {"email": test_user.email, "action_send": True},
+            follow=True,
+        )
 
         self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, "account/email_confirm.html")
+        self.assertTemplateUsed(response, "account/confirm_email_verification_code.html")
 
 
 class TestPasswordChangeTemplate(TestCase):
