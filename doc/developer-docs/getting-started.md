@@ -53,6 +53,33 @@ SECRET_KEY=django-insecure-abc123...your-actual-key-here
 
 Do not commit `.env` or share the key; each developer uses their own local value.
 
+### Create `MFA_SECRET_KEY` and add it to `.env`
+
+`MFA_SECRET_KEY` is **required**. It is used by the MFA implementation to encrypt sensitive MFA data.
+
+**1. Generate a Fernet key** (from the repo root):
+
+```bash
+uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Copy the printed string (one line, no quotes).
+
+**2. Open `.env`** and replace the placeholder:
+
+```env
+# Before (from .env.example — will not work)
+MFA_SECRET_KEY=<required-32-bytes-url-safe-base64-encoded-secret-key>
+
+# After — paste your generated value
+MFA_SECRET_KEY=your-generated-fernet-key-here
+```
+
+Do not commit `.env` or share the key; each developer uses their own local value.
+
+> [!IMPORTANT] 
+> **Key rotation:** The current implementation supports key rotation through Fernet's MultiFernet. However, do not configure multiple keys yet. Additional work is required before key rotation can be safely enabled in the application. For now, configure exactly one Fernet key.
+
 ### Database variables
 
 Defaults below match `.env.example` (Compose Postgres service).

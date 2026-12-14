@@ -46,12 +46,41 @@ ALLAUTH_BASE_URL = "accounts/"  # not official setting, used to prefix in core/u
 ACCOUNT_ADAPTER = "core.allauth.adapters.SppAllauthAdapter"
 ACCOUNT_LOGIN_METHODS = {"username", "email"}
 ACCOUNT_LOGOUT_ON_PASSWORD_CHANGE = True
+ACCOUNT_AUTHENTICATED_LOGIN_REDIRECTS = False
+ACCOUNT_REAUTHENTICATION_REQUIRED = True
+ACCOUNT_REAUTHENTICATION_METHODS = {"password", "mfa"}
 ACCOUNT_CHANGE_EMAIL = True
 ACCOUNT_EMAIL_UNKNOWN_ACCOUNTS = False
 ACCOUNT_EMAIL_NOTIFICATIONS = True
+ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED = True
+ACCOUNT_EMAIL_VERIFICATION_SUPPORTS_RESEND = True
 ACCOUNT_EMAIL_CONFIRMATION_AUTHENTICATED_REDIRECT_URL = f"/{ALLAUTH_BASE_URL}email/"
-ACCOUNT_AUTHENTICATED_LOGIN_REDIRECTS = False
-ACCOUNT_REAUTHENTICATION_REQUIRED = True
+
+# The following settings are not relevant for us as the SignUp is disabled, but they are
+# required by allauth when `ACCOUNT_EMAIL_VERIFICATION_BY_CODE_ENABLED` is set to `True`.
+ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_SIGNUP_FIELDS = ["username*", "email*", "password1*", "password2*"]
+
+
+# Django allauth MFA settings, can be overridden in environment-specific settings files.
+# Reference: https://docs.allauth.org/en/latest/mfa/configuration.html
+# ------------------------------------------------------------------------------
+MFA_ADAPTER = "core.allauth.adapters.SppMFAAdapter"
+MFA_ALLOW_UNVERIFIED_EMAIL = False
+MFA_REAUTHENTICATION_REQUIRED = True
+
+# This is not an official allauth setting, but the MFA_SECRET_KEY is used in the
+# SppMFAAdapter to encrypt/decrypt MFA secrets before storing them in the database.
+# It must be a list of 32-byte URL-safe base64-encoded secret keys generated using
+# Fernet.generate_key(). Though typically it will contain a single key, reading it
+# as list allows for multiple keys to be provided as a comma-separated list in the
+# .env file for key rotation.
+MFA_SECRET_KEY = env.list("MFA_SECRET_KEY")
+
+# This setting is not an official allauth setting, but it is used in the
+# `RequireMFASetupMiddleware` to determine whether MFA enforcement is enabled.
+# It can be overridden in environment-specific settings files.
+MFA_ENFORCE = False
 
 
 # Base WAGTAIL settings, can be overridden in environment-specific settings files.
@@ -113,6 +142,7 @@ WAGTAIL_APPS = [
 THIRD_PARTY_APPS = [
     "allauth",
     "allauth.account",
+    "allauth.mfa",
     "django_htmx",
     "django_structlog",
 ]
@@ -133,6 +163,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "allauth.account.middleware.AccountMiddleware",
+    "core.allauth.middleware.RequireMFASetupMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django_htmx.middleware.HtmxMiddleware",
     "wagtail.contrib.redirects.middleware.RedirectMiddleware",
