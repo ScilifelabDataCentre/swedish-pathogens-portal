@@ -77,7 +77,7 @@ Prefix app commands with `docker compose exec web`:
 | Django shell | `docker compose exec web python manage.py shell` |
 | Add dependency | `docker compose exec web uv add <package>` |
 | Add dev dependency | `docker compose exec web uv add --group dev <package>` |
-| Tests | `docker compose exec web python manage.py test cms.tests --settings core.settings.test` |
+| Tests | `docker compose exec web python manage.py test --settings core.settings.test` |
 
 ---
 

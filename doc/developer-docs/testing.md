@@ -22,7 +22,7 @@ We use Django’s `TestCase` and `wagtail.test.utils.WagtailPageTestCase`. Setti
 With the stack up (`docker compose up` or at least `web` + `db`):
 
 ```bash
-docker compose exec web python manage.py test cms.tests --settings core.settings.test
+docker compose exec web python manage.py test --settings core.settings.test
 ```
 
 Single module or class:

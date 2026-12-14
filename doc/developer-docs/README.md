@@ -34,7 +34,7 @@ Setup, conventions, and how-tos for developing the **Swedish Pathogens Portal**.
 Tests use **PostgreSQL** (`core.settings.test`), not SQLite. Prefer Docker:
 
 ```bash
-docker compose exec web python manage.py test cms.tests --settings core.settings.test
+docker compose exec web python manage.py test --settings core.settings.test
 ```
 
 More: [testing.md](testing.md).
