@@ -33,7 +33,7 @@ When a convention changes, update this file and add or update a [team decision](
 | Navigation menus as snippets; slug `header` / `footer` matches templates | PR review FREYA-2213/2214 (`senthil/header-navigation-menu`) |
 | Shared `validate_filters` + `@htmx_request_with_url_update()` | [PR #46](https://github.com/ScilifelabDataCentre/swedish-pathogens-portal/pull/46) |
 | Tailwind `@source` scans `cms/` and `core/` | [PR #48](https://github.com/ScilifelabDataCentre/swedish-pathogens-portal/pull/48), [Repository tour — frontend](repository-tour.md) |
-| Run `cms.tests` with `core.settings.test` | [Developer docs — tests](README.md#run-tests) |
+| Run tests with `core.settings.test` | [Developer docs — tests](README.md#run-tests) |
 | `.env` setup (Docker vs uv) | [Getting started](getting-started.md), [Docker deployment](docker-deployment.md), [Local deployment](local-deployment.md) |
 | Responsive test breakpoint (`md` vs `lg`) | [Decision: breakpoint](decisions/responsive-breakpoint-for-testing.md) — *ongoing* |
 | Dashboard slug matches page, snippet, and `VIZ_MODULES` | [How-to: dashboard](how-to-guides/add-a-dashboard.md) |
@@ -146,7 +146,7 @@ Match key types to stored values (`int` FK ids vs `str`). Prefer precise return 
 [Testing](testing.md)
 
 ```bash
-docker compose exec web python manage.py test cms.tests --settings core.settings.test
+docker compose exec web python manage.py test --settings core.settings.test
 ```
 
 Tests need PostgreSQL — prefer Docker ([testing.md](testing.md)). Run the module you touched. Model-only tests do not cover admin `Form.clean()` — extract validators or add form tests when validation is critical.

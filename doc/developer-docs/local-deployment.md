@@ -35,6 +35,18 @@ uv run python manage.py createsuperuser
 uv run python manage.py runserver
 ```
 
+After running `createsuperuser`, you'll need to mark the superuser's email as verified before you can login.
+
+```bash
+# update `<username>` below with your superuser's username
+uv run python manage.py shell -c "
+from django.contrib.auth import get_user_model
+from allauth.account.models import EmailAddress
+u = get_user_model().objects.get(username='<username>')
+EmailAddress.objects.update_or_create(user=u, email=u.email, defaults={'verified': True, 'primary': True})
+"
+```
+
 | URL | Purpose |
 |-----|---------|
 | http://127.0.0.1:8000 | Public site |
