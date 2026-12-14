@@ -55,6 +55,18 @@ docker compose exec web python manage.py migrate
 docker compose exec web python manage.py createsuperuser
 ```
 
+After running `createsuperuser`, you'll need to mark the superuser's email as verified before you can login. Alternatively you can run docker with [Mailpit](#optional-mailpit-local-email) to verify the email.
+
+```bash
+# update `<username>` below with your superuser's username
+docker compose exec web python manage.py shell -c "
+from django.contrib.auth import get_user_model
+from allauth.account.models import EmailAddress
+u = get_user_model().objects.get(username='<username>')
+EmailAddress.objects.update_or_create(user=u, email=u.email, defaults={'verified': True, 'primary': True})
+"
+```
+
 After pulling model changes, run `migrate` again. If you add or change models yourself, create migrations then apply them:
 
 ```bash
