@@ -1096,6 +1096,52 @@ class DrrPrecomputeTests(TestCase):
             del summary["plate_basis"]["n_rows_excluded"]
         self.assertEqual(second, first)
 
+    # The plate manifest's map and root (FREYA-2582).
+
+    def test_the_plate_map_is_written_one_row_per_compound_and_archive(self) -> None:
+        """plates.parquet holds (cbkid, plate_stem, archive_path), wells collapsed."""
+        self._run()
+
+        plate_map = pl.read_parquet(self.out_dir / "plates.parquet")
+
+        self.assertEqual(plate_map.columns, ["cbkid", "plate_stem", "archive_path"])
+        self.assertEqual(
+            plate_map.rows(),
+            [
+                ("CBK1", "P1", "covid-repurpose/P1_SSS-val_2023.ome.zarr.zip"),
+                ("CBK2", "P1", "covid-repurpose/P1_SSS-val_2023.ome.zarr.zip"),
+                ("CBK2", "P2", "covid-repurpose/P2_SSS-val_2023.ome.zarr.zip"),
+                ("CBK3", "P2", "covid-repurpose/P2_SSS-val_2023.ome.zarr.zip"),
+            ],
+        )
+
+    def test_summary_records_the_bia_root(self) -> None:
+        """The root the run was given is stored, so no template ever holds one."""
+        root = "https://ftp.example.org/biostudies/fire/S-BIAD/580/S-BIAD2580"
+        self._run(bia_root=root)
+        summary = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(summary["plate_manifest"], {"bia_root": root})
+        self.assertEqual(DrrDatasetData.get_data(SLUG).summary["plate_manifest"]["bia_root"], root)
+
+    def test_without_a_bia_root_the_key_is_absent(self) -> None:
+        """No root, no manifest block: the page withholds the panel."""
+        self._run()
+        summary = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertNotIn("plate_manifest", summary)
+        self.assertTrue((self.out_dir / "plates.parquet").is_file())
+
+    def test_a_non_https_bia_root_fails_before_anything_is_written(self) -> None:
+        """A plain-http, schemeless or hostless root is refused and nothing is written."""
+        for root in ("http://ftp.example.org/x", "ftp.example.org/x", "https:///x"):
+            with (
+                self.subTest(root=root),
+                self.assertRaisesMessage(CommandError, "--bia-root"),
+            ):
+                self._run(bia_root=root)
+            self.assertFalse(self.out_dir.exists(), root)
+
     def test_a_row_with_no_deposited_image_is_counted(self) -> None:
         """The guard reports rows the deposit cannot name, rather than assuming none."""
         self.plate_metadata_path.write_text(

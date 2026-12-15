@@ -12,7 +12,14 @@ also opts the header row out of the partial's upper-casing, which would render
 are a plain GET form whose submit is the filtered CSV download: the export reads
 the same query string the table does, through the same selection, so the file
 always carries the rows the table counts.
+
+Beneath the table, the plate manifest (FREYA-2582) names the upstream plate
+archives of the same selection. It is offered only once precompute stored the
+archive's root, loads through the plates/ route with the controls' values, and
+reloads after every swap of the table's content container, so it follows each
+filter change. A plain GET of plates/ renders it inline.
 {% endcomment %}
+{% load wagtailroutablepage_tags %}
 {% if compound_table %}
     {% with t=compound_table.t filters=compound_table.filters %}
     <section aria-labelledby="drr-compound-table-heading" class="mt-10">
@@ -252,6 +259,27 @@ always carries the rows the table counts.
                 {% include "cms/components/data_table_content.html" %}
             </div>
         </div>
+
+        {% if summary.plate_manifest.bia_root %}
+            {% routablepageurl page "plate_manifest" as plate_manifest_url %}
+            <section id="drr-plate-manifest" aria-labelledby="drr-plate-manifest-heading"
+                     class="mt-6 rounded border border-pp-pale-grey bg-white p-4"
+                     hx-get="{{ plate_manifest_url }}"
+                     hx-trigger="{% if not plate_manifest %}load, {% endif %}htmx:afterSwap from:#data-table-{{ t.table_id }}-content"
+                     hx-include="#data-table-{{ t.table_id }}-controls"
+                     hx-target="#drr-plate-manifest-content">
+                <h3 id="drr-plate-manifest-heading" class="text-lg font-semibold text-pp-almost-black">Plates holding these compounds</h3>
+                <div id="drr-plate-manifest-content" aria-live="polite" class="mt-2">
+                    {% if plate_manifest %}
+                        {% include "cms/pages/drr/partials/plate_manifest.html" %}
+                    {% else %}
+                        <noscript>
+                            <a href="{{ plate_manifest_url }}" class="link text-sm">See which plates hold the compounds in the table</a>
+                        </noscript>
+                    {% endif %}
+                </div>
+            </section>
+        {% endif %}
     </section>
     {% endwith %}
 {% endif %}

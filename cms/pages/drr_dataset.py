@@ -34,6 +34,7 @@ from dashboard_visualisation.drr import (
     combine_pca_overlay,
     compound_label,
     filter_state,
+    plate_manifest,
     select_rows,
     table_rows,
 )
@@ -187,6 +188,8 @@ _PCA_OVERLAY_ALT_TEXT = "{alt_text}, with the wells and dose line of {label} dra
 _TABLE_ARTEFACT = "table.parquet"
 _TABLE_ID = "drr-compounds"
 _TABLE_PER_PAGE = (25, 50, 100)
+# The plate manifest (FREYA-2582): which compound sits on which plate archive.
+_PLATES_ARTEFACT = "plates.parquet"
 
 # Rendered radar and PCA HTML is cached like the shared figure block's, keyed on
 # the data row's hash so a rebuild that changes a figure cannot serve the old one.
@@ -443,6 +446,54 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
         )
         response["Content-Disposition"] = 'attachment; filename="compounds-filtered.csv"'
         return response
+
+    # ------------------------------------------------------------------ #
+    # Plate manifest (FREYA-2582)                                        #
+    # ------------------------------------------------------------------ #
+
+    def _plate_map(self) -> pl.DataFrame | None:
+        """Read the precomputed compound-to-plate-archive map, or ``None`` when there is none."""
+        artefact = self._artefact_dir() / _PLATES_ARTEFACT
+        if not artefact.is_file():
+            return None
+        return pl.read_parquet(artefact)
+
+    @path("plates/", name="plate_manifest")
+    def plates(self, request: HttpRequest) -> HttpResponse:
+        """Serve the plate archives the table's current selection sits on.
+
+        The selection is ``select_rows`` over the table's own query string, so the
+        manifest names the plates of exactly the rows the table and the filtered
+        CSV carry. Links are built from the root precompute stored; nothing is
+        requested upstream.
+
+        Args:
+            request: The incoming request; its query string carries the controls.
+
+        Returns:
+            HttpResponse: The manifest partial to htmx, the whole page otherwise.
+
+        Raises:
+            Http404: If no table or plate map has been precomputed, or no
+                upstream root was stored.
+        """
+        summary = getattr(self.dashboard_data, "summary", None) or {}
+        bia_root = (summary.get("plate_manifest") or {}).get("bia_root")
+        plate_map = self._plate_map()
+        frame = self._compound_table()
+        if not bia_root or plate_map is None or frame is None:
+            raise Http404("No plate manifest has been precomputed for this dataset")
+        manifest = {
+            **plate_manifest(plate_map, select_rows(frame, request.GET)["cbkid"], bia_root),
+            "n_plates_deposited": plate_map["plate_stem"].n_unique(),
+        }
+        if getattr(request, "htmx", False):
+            return render(
+                request,
+                "cms/pages/drr/partials/plate_manifest.html",
+                {"plate_manifest": manifest},
+            )
+        return self.render(request, context_overrides={"plate_manifest": manifest})
 
     # ------------------------------------------------------------------ #
     # Downloads                                                          #

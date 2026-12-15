@@ -15,6 +15,7 @@ import json
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import polars as pl
 import structlog
@@ -30,6 +31,7 @@ from dashboard_visualisation.drr import (
     build_compound_index,
     build_compound_table,
     build_figure_bundle,
+    build_plate_map,
     build_summary,
     channel_map,
     combine_pca_overlay,
@@ -106,6 +108,16 @@ class Command(BaseCommand):
                 "table's 24 h DIPL column; needs --table-s8, and is never copied into media."
             ),
         )
+        parser.add_argument(
+            "--bia-root",
+            dest="bia_root",
+            default=None,
+            help=(
+                "Optional https file root of the upstream image study (the study-info "
+                "endpoint's httpLink), stored in summary.json for the plate manifest's links; "
+                "the manifest is withheld if omitted."
+            ),
+        )
         parser.add_argument("--title", default="", help="Human-readable dataset title.")
         parser.add_argument(
             "--data-updated-at",
@@ -127,6 +139,13 @@ class Command(BaseCommand):
             raise CommandError(
                 "--table-s9 needs --table-s8: S9 only fills the DIPL column of the S8 table."
             )
+        bia_root = options["bia_root"]
+        if bia_root is not None:
+            parsed_root = urlparse(bia_root)
+            if parsed_root.scheme != "https" or not parsed_root.netloc:
+                raise CommandError(
+                    f"--bia-root must be an https URL with a host, got '{bia_root}'."
+                )
         title = options["title"] or slug
 
         LOGGER.info("drr.precompute.start", slug=slug, input=str(input_path))
@@ -163,6 +182,7 @@ class Command(BaseCommand):
         except ValueError as error:
             raise CommandError(str(error)) from error
         n_unresolved = unresolved_rows(table, plate_metadata)
+        plate_map = build_plate_map(table, plate_metadata)
         figure_columns = figure_feature_columns(table.feature_columns, channels)
         # Both radars are contrasts, so a table missing one of the populations
         # they contrast cannot produce them. Checked here, before anything is
@@ -254,6 +274,7 @@ class Command(BaseCommand):
 
         table.frame.write_csv(output_dir / "features.csv")
         table.frame.write_parquet(output_dir / "features.parquet")
+        plate_map.write_parquet(output_dir / "plates.parquet")
 
         self._write_figures(figures_dir, figures)
         self._write_figure_set(figures_dir / "radar", bundle.radars, radar_keys)
@@ -305,6 +326,10 @@ class Command(BaseCommand):
             n_unresolved_rows=n_unresolved,
             source_filename=plate_metadata_path.name,
         )
+        # The manifest's links are built from this stored root, never from a
+        # template or the accession; without one the page withholds the panel.
+        if bia_root is not None:
+            summary["plate_manifest"] = {"bia_root": bia_root}
         summary["name_lookup"] = name_lookup_report(
             compound_index,
             names,
@@ -361,6 +386,8 @@ class Command(BaseCommand):
             f"  plates: {summary['n_plates']} published, {len(plate_stems)} excluded "
             f"({', '.join(plate_stems) or 'none'}; {n_rows_excluded} rows), "
             f"{n_unresolved} published row(s) with no deposited image\n"
+            f"  plate map: {plate_map.height} (compound, archive) row(s); bia root "
+            f"{bia_root or 'not given, manifest withheld'}\n"
             f"  cbkid join: {reconciliation['n_annotated']} annotated "
             f"({reconciliation['n_recovered']} via normalization), "
             f"{reconciliation['n_unannotated']} unannotated, "
