@@ -22,6 +22,7 @@ from cms.pages.dashboard import DashboardPage
 from cms.services.data_table import get_table_context
 from cms.services.file_downloads import resolve_file_in_directory, serve_file_from_directory
 from dashboard_visualisation.drr import (
+    DIPL_COLUMN,
     HIT_THRESHOLD,
     PCA_COLOURINGS,
     PCA_DEFAULT_COLOURING,
@@ -347,9 +348,18 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
     # ------------------------------------------------------------------ #
 
     def _compound_table(self) -> pl.DataFrame | None:
-        """Read the precomputed compound table, or ``None`` when there is none."""
+        """Read the precomputed compound table, or ``None`` when there is none.
+
+        A table precomputed before the DIPL column existed (FREYA-2540) gains it
+        empty, so it renders "not reported" until the next precompute.
+        """
         artefact = self._artefact_dir() / _TABLE_ARTEFACT
-        return pl.read_parquet(artefact) if artefact.is_file() else None
+        if not artefact.is_file():
+            return None
+        frame = pl.read_parquet(artefact)
+        if DIPL_COLUMN not in frame.columns:
+            frame = frame.with_columns(pl.lit(None, dtype=pl.Float64).alias(DIPL_COLUMN))
+        return frame
 
     def _compound_table_context(self, request: HttpRequest | None) -> dict[str, Any] | None:
         """Build the table's context: the shared table dict plus its controls' state.

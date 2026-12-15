@@ -55,6 +55,7 @@ from .radar import (
 )
 from .summary import build_summary
 from .table import (
+    DIPL_COLUMN,
     HIT_THRESHOLD,
     NOT_REPORTED,
     SORT_OPTIONS,
@@ -62,13 +63,16 @@ from .table import (
     build_compound_table,
     filter_state,
     load_table_s8,
+    load_table_s9,
     reduce_to_compounds,
     select_rows,
     table_rows,
+    tested_doses,
     treated_ids,
 )
 
 __all__ = [
+    "DIPL_COLUMN",
     "EXCLUDED_PLATES",
     "FIGURE_CLIP_BOUND",
     "HIT_THRESHOLD",
@@ -110,6 +114,7 @@ __all__ = [
     "load_metadata",
     "load_plate_metadata",
     "load_table_s8",
+    "load_table_s9",
     "name_lookup_report",
     "normalize_cbkid",
     "oversized_figures",
@@ -123,6 +128,7 @@ __all__ = [
     "require_populations",
     "select_rows",
     "table_rows",
+    "tested_doses",
     "treated_ids",
     "unresolved_rows",
 ]

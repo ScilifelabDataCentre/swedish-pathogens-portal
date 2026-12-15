@@ -2,8 +2,8 @@
 
 Manual, repeatable, offline pipeline. Turns a Cell Painting feature CSV plus its
 CBCS metadata TSV and the deposit's image-metadata TSV — and
-optionally a compound-name lookup (FREYA-2628) and the paper's Table S8
-(FREYA-3011) — into the derived artefacts a ``DrrDatasetPage`` serves, and
+optionally a compound-name lookup (FREYA-2628) and the paper's Tables S8
+(FREYA-3011) and S9 (FREYA-2540) — into the derived artefacts a ``DrrDatasetPage`` serves, and
 upserts the slug-keyed ``DrrDatasetData`` row. Raw
 imagery is never touched; only derived artefacts land under ``media/drr/<slug>/``.
 """
@@ -43,13 +43,14 @@ from dashboard_visualisation.drr import (
     load_metadata,
     load_plate_metadata,
     load_table_s8,
+    load_table_s9,
     name_lookup_report,
     oversized_figures,
     plate_basis_report,
     plate_basis_token,
     reconciliation_report,
-    reduce_to_compounds,
     require_populations,
+    tested_doses,
     treated_ids,
     unresolved_rows,
 )
@@ -96,6 +97,15 @@ class Command(BaseCommand):
                 "table; the workbook itself is never copied into media."
             ),
         )
+        parser.add_argument(
+            "--table-s9",
+            dest="table_s9",
+            default=None,
+            help=(
+                "Optional Table S9 workbook (the paper's mmc10.xlsx), read into the compound "
+                "table's 24 h DIPL column; needs --table-s8, and is never copied into media."
+            ),
+        )
         parser.add_argument("--title", default="", help="Human-readable dataset title.")
         parser.add_argument(
             "--data-updated-at",
@@ -112,6 +122,11 @@ class Command(BaseCommand):
         plate_metadata_path = Path(options["plate_metadata"])
         names_path = Path(options["compound_names"]) if options["compound_names"] else None
         s8_path = Path(options["table_s8"]) if options["table_s8"] else None
+        s9_path = Path(options["table_s9"]) if options["table_s9"] else None
+        if s9_path and not s8_path:
+            raise CommandError(
+                "--table-s9 needs --table-s8: S9 only fills the DIPL column of the S8 table."
+            )
         title = options["title"] or slug
 
         LOGGER.info("drr.precompute.start", slug=slug, input=str(input_path))
@@ -125,6 +140,7 @@ class Command(BaseCommand):
         try:
             plate_metadata = load_plate_metadata(plate_metadata_path)
             s8 = load_table_s8(s8_path) if s8_path else None
+            s9 = load_table_s9(s9_path) if s9_path else None
         except ValueError as error:
             raise CommandError(str(error)) from error
         # The channel-to-stain map belongs to the screen, and it decides both the
@@ -165,9 +181,12 @@ class Command(BaseCommand):
         reconciliation = reconciliation_report(compound_index)
         # The compound table (FREYA-3011): its rows are the treated compounds of
         # the published table, read from pert_type rather than from the id's
-        # shape, so it is built after the plate exclusion.
+        # shape, so it is built after the plate exclusion — as are the doses its
+        # scores join on (FREYA-2540).
         compound_table, table_report = (
-            build_compound_table(compound_index, treated_ids(table.frame), reduce_to_compounds(s8))
+            build_compound_table(
+                compound_index, treated_ids(table.frame), s8, tested_doses(table.frame), s9
+            )
             if s8 is not None
             else (None, None)
         )
@@ -244,8 +263,9 @@ class Command(BaseCommand):
         feature_hash = self._hash_file(input_path)
         names_hash = self._hash_file(names_path) if names_path else None
         s8_hash = self._hash_file(s8_path) if s8_path else None
+        s9_hash = self._hash_file(s9_path) if s9_path else None
         # Fixed order — feature table, metadata, plate metadata, name lookup, Table S8,
-        # plate-basis token — so the digest depends on the inputs and not on the order
+        # Table S9, plate-basis token — so the digest depends on the inputs and not on the order
         # the optional ones were passed in. The plate basis counts as an input: it
         # decides which rows are published, though no file records it. Two digests
         # come out of it, and they answer different questions: the inputs-only one
@@ -262,6 +282,8 @@ class Command(BaseCommand):
         # passed in does not matter.
         if s8_hash:
             input_hashes.append(s8_hash)
+        if s9_hash:
+            input_hashes.append(s9_hash)
         input_hashes.append(plate_basis_token(plate_stems))
         inputs_hash = self._combine_hashes(input_hashes)
         source_hash = self._combine_hashes([*input_hashes, figure_basis_token(figure_columns)])
@@ -290,7 +312,12 @@ class Command(BaseCommand):
             source_hash=names_hash,
         )
         if table_report is not None:
-            summary["table"] = {"filename": s8_path.name, "sha256": s8_hash, **table_report}
+            summary["table"] = {
+                "filename": s8_path.name,
+                "sha256": s8_hash,
+                **table_report,
+                "table_s9": {"filename": s9_path.name, "sha256": s9_hash} if s9_path else None,
+            }
         (output_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
         data_updated_at = self._resolve_updated_date(slug, inputs_hash, options["data_updated_at"])
@@ -369,7 +396,10 @@ class Command(BaseCommand):
                 f"\n  compound table: {table_report['n_rows']} treated compounds, "
                 f"{table_report['n_scored']} scored from {s8_path.name}; unmatched S8 names "
                 f"{table_report['unmatched_names'] or 'none'}, shared "
-                f"{table_report['shared_names'] or 'none'}"
+                f"{table_report['shared_names'] or 'none'}; name but not dose "
+                f"{table_report['name_but_not_dose'] or 'none'}\n"
+                f"  dipl: {table_report['n_dipl']} rows"
+                + (f" from {s9_path.name}" if s9_path else " (no Table S9)")
             )
         self.stdout.write(self.style.SUCCESS(report))
         if n_unresolved:
