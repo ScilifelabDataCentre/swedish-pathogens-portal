@@ -93,6 +93,14 @@ Prefix app commands with `docker compose exec web`:
 
 ---
 
+## Sync data from a deployed instance
+
+You can get a **scrubbed** snapshot of a deployed instance's database (and optionally media files) into your local (e.g. docker compose) stack. All users, sessions and other personal data is removed during the process. The sync script, and how to use it, is in our private [`argocd-freya` repository](https://github.com/ScilifelabDataCentre/argocd-freya/tree/main/swedish-pathogens-portal/data-sync).
+
+Background reading: [ADR 0017 — scrubbed database snapshots](../architecture/decisions/0017-scrubbed-database-snapshots.md).
+
+---
+
 ## Reset environment
 
 Remove containers and images:
