@@ -128,6 +128,15 @@ FULL_SUMMARY = {
 # this particular study page.
 UPSTREAM_BIA_URL = "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD2580"
 
+# What each download carries, in the words the page uses (FREYA-3240): a row of
+# the feature table is one of the summary's profiles, and its columns are the
+# loader's metadata columns, then every feature column as delivered.
+FEATURES_DESCRIPTION = (
+    "Each row is one profile: the plate, well, compound, dose and population it comes from, "
+    "then every feature column as delivered."
+)
+COMPOUND_DESCRIPTION = "One compound's rows of the same table, as a CSV file."
+
 
 class DrrDatasetPageTestCase(WagtailPageTestCase):
     """Base test case that builds the page tree for DRR dataset tests."""
@@ -451,6 +460,69 @@ class TestDrrDatasetPageRender(DrrDatasetPageTestCase):
         self.assertContains(response, "The figures are computed on")
 
 
+class TestDrrDatasetPageIntroduction(DrrDatasetPageTestCase):
+    """The editorial content opens the page, above the summary panel (FREYA-3240).
+
+    It is Wagtail content rather than template text, so the introduction can be
+    reviewed and changed without a deploy.
+    """
+
+    INTRODUCTION = "This page presents a drug-repurposing screen."
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        """Publish a DRR page whose content is one introductory text block."""
+        super().setUpTestData()
+        cls.image = create_test_image(title="DRR Intro", file_name="drr-intro.jpg")
+        cls.page = DrrDatasetPage(
+            title="DRR Introduction",
+            slug="drr-introduction",
+            description="The introduction opens the page.",
+            image=cls.image,
+            data_status="active",
+            cell_line="A549-ACE2",
+            content=[{"type": "text", "value": f"<p>{cls.INTRODUCTION}</p>"}],
+        )
+        cls.index.add_child(instance=cls.page)
+        cls.page.save_revision().publish()
+
+    def setUp(self) -> None:
+        """Give the page a summary and a PCA, and clear the render caches."""
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+        DrrDatasetData.objects.create(
+            dataset_slug="drr-introduction",
+            data={"pca": {"data": [], "layout": {}}},
+            summary=FULL_SUMMARY,
+            source_file_hash="intro-hash",
+        )
+
+    def assert_the_introduction_opens_the_page(self) -> None:
+        """Assert the metadata, then the introduction, then the summary panel and the PCA."""
+        body = self.client.get(self.page.url).content.decode()
+
+        self.assertEqual(body.count(self.INTRODUCTION), 1)
+        positions = [
+            body.index("A549-ACE2"),
+            body.index(self.INTRODUCTION),
+            body.index('id="drr-summary-heading"'),
+            body.index('id="drr-pca-heading"'),
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_the_introduction_comes_before_the_summary_panel(self) -> None:
+        """Rendered straight from the stream."""
+        self.assert_the_introduction_opens_the_page()
+
+    def test_the_table_of_contents_path_keeps_the_introduction_on_top(self) -> None:
+        """With the TOC on, the content is rendered through the TOC tag, in the same place."""
+        self.page.show_toc = True
+        self.page.save_revision().publish()
+
+        self.assert_the_introduction_opens_the_page()
+
+
 class TestDrrDatasetDownloadsWired(DrrDatasetPageTestCase):
     """Inverts the transitional contract now that FREYA-2580 wires ``download_urls``.
 
@@ -506,6 +578,18 @@ class TestDrrDatasetDownloadsWired(DrrDatasetPageTestCase):
         self.assertContains(response, 'id="drr-downloads-heading"')
         self.assertContains(response, "Download features (CSV)")
         self.assertNotContains(response, "Download raw images")
+
+    def test_the_feature_downloads_say_what_they_contain(self) -> None:
+        """One plain sentence under the buttons: what a row is, and which columns (FREYA-3240)."""
+        DrrDatasetData.objects.create(
+            dataset_slug="drr-downloads-wired",
+            summary={"n_compounds": 1},
+            data={},
+        )
+        body = self.client.get(self.page.url).content.decode()
+
+        self.assertEqual(body.count(FEATURES_DESCRIPTION), 1)
+        self.assertLess(body.index("Download features (Parquet)"), body.index(FEATURES_DESCRIPTION))
 
 
 class TestDrrCompoundPicker(DrrDatasetPageTestCase):
@@ -820,6 +904,19 @@ class TestDrrCompoundPicker(DrrDatasetPageTestCase):
         for label in self.EXPECTED_LABELS:
             self.assertContains(response, label)
         self.assertContains(response, '<option value="[stau]">')
+
+    def test_the_compound_download_says_what_it_contains(self) -> None:
+        """A sentence before the picker names the slice it downloads (FREYA-3240)."""
+        self.write_feature_table()
+        self.write_compound_index()
+
+        body = self.client.get(self.page.url).content.decode()
+
+        self.assertEqual(body.count(COMPOUND_DESCRIPTION), 1)
+        self.assertLess(
+            body.index(COMPOUND_DESCRIPTION),
+            body.index(f'action="{self.page.url}download/compound/"'),
+        )
 
     def test_every_rendered_option_downloads(self) -> None:
         """Walk the select the visitor actually sees, not the context it was built from."""

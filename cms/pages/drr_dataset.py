@@ -774,8 +774,11 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             dict[str, Any]: ``_PCA_FIGURE`` plus the caption, the rendered
                 ``plot_html`` and the ``status`` sentence a swap announces, with
                 the alt text naming the colouring and, when one was chosen, the
-                compound. The colouring and the compound both key the cache, so
-                no render is served for another colouring or compound.
+                compound. The caption is the colouring's, then the figure's size
+                note, then the chosen compound's sentence, printed together
+                above the plot (FREYA-3240). The colouring and the compound both
+                key the cache, so no render is served for another colouring or
+                compound.
         """
         label, caption = next(
             (label, text) for key, label, text in _PCA_COLOURING_CHOICES if key == colouring
@@ -783,6 +786,9 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
         named = label.lower()
         alt_text = _PCA_COLOURED_ALT_TEXT.format(alt_text=_PCA_FIGURE["alt_text"], colouring=named)
         status = _PCA_STATUS.format(colouring=named)
+        size_note = self._pca_size_note(figure_json)
+        if size_note:
+            caption = f"{caption} {size_note}"
         cbkid = ""
         if compound is not None:
             cbkid = compound["cbkid"]
@@ -799,6 +805,20 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             "status": status,
             "plot_html": plot_html,
         }
+
+    @staticmethod
+    def _pca_size_note(figure_json: dict[str, Any]) -> str:
+        """Return the sentence on marker size precompute wrote into a PCA's ``layout.meta``.
+
+        Args:
+            figure_json: The precomputed Plotly JSON.
+
+        Returns:
+            str: The note, or an empty string for a figure that carries none, such
+                as one precomputed before FREYA-3240 or a fit with no dosed well.
+        """
+        meta = figure_json.get("layout", {}).get("meta") or {}
+        return str(meta.get("size_note", "")) if isinstance(meta, dict) else ""
 
     def _pca_colouring_options(self) -> list[dict[str, str]]:
         """List the PCA colourings precompute wrote, as options for the colour-by picker.
