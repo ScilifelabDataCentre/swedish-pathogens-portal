@@ -1,4 +1,4 @@
-"""The compound table for a DRR dataset, from the paper's Table S8 (FREYA-3011).
+"""The compound table for a DRR dataset, from the paper's Tables S8 and S9.
 
 The room asked for one row per compound carrying its summary scores. For the
 A549-ACE2 validation screen the only per-compound scores are in Table S8 of Asp
@@ -9,7 +9,15 @@ and the infection rate and cell count measured at that same dose: a row's
 numbers always describe one measured condition, and the cell count keeps a low
 infection rate at a toxic dose from reading as protection. A tie takes the lower
 dose. The reasoning, and what would change it, is recorded in the DRR packet
-``version-one-scope`` §11.
+``version-one-scope`` §11 (FREYA-3011).
+
+Scores join on name **and** dose (FREYA-2540): a compound only takes S8 rows at
+doses it was itself measured at, so two ids sharing a name never borrow each
+other's doses. S8 prints two doses rounded — its 1 and 3 µM are the measured
+0.833333 and 3.333333 — so those are mapped, and every dose is compared after
+rounding to 3 dp. The table shows the measured dose. Table S9 adds the 24 h
+drug-induced phospholipidosis (DIPL) at the row's own dose, the higher value
+where S9 repeats a (name, dose) pair, and "not reported" where it has none.
 
 Rows are the published table's treated compounds, read from ``pert_type`` rather
 than from the shape of the id: a prefixless id can be a treatment and a
@@ -35,6 +43,7 @@ import polars as pl
 from django.utils.html import strip_tags
 
 from .compounds import compound_name
+from .figures import DOSE_COLUMN
 
 # Table S8's own headers, mapped to ours. Its legend columns are ignored.
 S8_COLUMNS: dict[str, str] = {
@@ -45,6 +54,21 @@ S8_COLUMNS: dict[str, str] = {
     "Infection rate (%)": "infection_rate_pct",
 }
 _NUMERIC_COLUMNS = ["dose_um", "morphology_score", "cell_count_pct", "infection_rate_pct"]
+
+# Table S9's %DIPL sheet: only the 24 h readout is published; 48 h, 72 h and the
+# cell counts are not.
+S9_SHEET = "%DIPL"
+S9_COLUMNS: dict[str, str] = {
+    "Compound_name": "compound_name",
+    "concentration (uM)": "dose_um",
+    "24h DIPL (%)": "dipl_24h_pct",
+}
+
+DIPL_COLUMN = "dipl_24h_pct"
+
+# S8 prints these measured doses rounded; S9 and the feature table do not.
+S8_DOSE_MAP: dict[float, float] = {1.0: 0.833333, 3.0: 3.333333}
+DOSE_DECIMALS = 3
 
 # Table S8's legend prints the hit threshold as ">0.5 morphology score": exclusive.
 HIT_THRESHOLD = 0.5
@@ -60,6 +84,7 @@ TABLE_COLUMNS: list[str] = [
     "morphology_score",
     "infection_rate_pct",
     "cell_count_pct",
+    DIPL_COLUMN,
 ]
 
 TABLE_HEADERS: list[str] = [
@@ -71,7 +96,10 @@ TABLE_HEADERS: list[str] = [
     "Morphology score",
     "Infection rate (%)",
     "Cell count (%)",
+    "24 h DIPL (%)",
 ]
+
+_DISPLAY_NUMERIC_COLUMNS = {*_NUMERIC_COLUMNS, DIPL_COLUMN}
 
 # Sort keys a reader may choose; a leading "-" sorts descending.
 SORT_OPTIONS: list[tuple[str, str]] = [
@@ -81,6 +109,8 @@ SORT_OPTIONS: list[tuple[str, str]] = [
     ("-infection_rate_pct", "Infection rate, highest first"),
     ("-cell_count_pct", "Cell count, highest first"),
     ("cell_count_pct", "Cell count, lowest first"),
+    (DIPL_COLUMN, "24 h DIPL, lowest first"),
+    (f"-{DIPL_COLUMN}", "24 h DIPL, highest first"),
 ]
 DEFAULT_SORT = "-morphology_score"
 
@@ -90,6 +120,8 @@ RANGE_FILTERS: dict[str, tuple[str, bool]] = {
     "morph_max": ("morphology_score", False),
     "inf_min": ("infection_rate_pct", True),
     "inf_max": ("infection_rate_pct", False),
+    "dipl_min": (DIPL_COLUMN, True),
+    "dipl_max": (DIPL_COLUMN, False),
 }
 
 
@@ -109,48 +141,128 @@ def load_table_s8(path: Path) -> pl.DataFrame:
     Raises:
         ValueError: If a required column is missing or holds a non-numeric value.
     """
+    return _read_sheet(path, "Table S8", S8_COLUMNS, numeric=_NUMERIC_COLUMNS)
+
+
+def load_table_s9(path: Path) -> pl.DataFrame:
+    """Load Table S9's 24 h DIPL readout from its ``%DIPL`` sheet.
+
+    Doses are stored unrounded (``0.833333333``). A blank DIPL cell is a well the
+    study excluded for toxicity, so it stays as a null; any other value that is
+    not a number stops the run, as does a blank name or dose.
+
+    Args:
+        path: Path to the supplementary workbook ``…-mmc10.xlsx``.
+
+    Returns:
+        One row per sheet row: ``compound_name``, ``dose_um`` and ``dipl_24h_pct``.
+
+    Raises:
+        ValueError: If a required column is missing or holds a non-numeric value.
+    """
+    return _read_sheet(
+        path,
+        "Table S9",
+        S9_COLUMNS,
+        numeric=["dose_um", DIPL_COLUMN],
+        nullable={DIPL_COLUMN},
+        sheet=S9_SHEET,
+    )
+
+
+def _read_sheet(
+    path: Path,
+    label: str,
+    columns: dict[str, str],
+    *,
+    numeric: list[str],
+    nullable: set[str] | None = None,
+    sheet: str | None = None,
+) -> pl.DataFrame:
+    """Read a supplementary table's named columns, names stripped, numbers cast.
+
+    Args:
+        path: The workbook.
+        label: The table's name, for error messages.
+        columns: Its headers, mapped to ours.
+        numeric: Our columns that must hold numbers.
+        nullable: Numeric columns where a blank cell is a null rather than an error.
+        sheet: The sheet to read; the first when omitted.
+
+    Returns:
+        The renamed columns, without rows that have no compound name.
+
+    Raises:
+        ValueError: If a required column is missing or holds a non-numeric value.
+    """
     # Every cell is read as text and cast here: left to infer, the reader would
     # type a column from its first rows and turn a later "n/a" into a silent null.
-    raw = pl.read_excel(path, engine="calamine", read_options={"dtypes": "string"})
-    missing = [column for column in S8_COLUMNS if column not in raw.columns]
+    options: dict[str, Any] = {"sheet_name": sheet} if sheet else {}
+    raw = pl.read_excel(path, engine="calamine", read_options={"dtypes": "string"}, **options)
+    missing = [column for column in columns if column not in raw.columns]
     if missing:
         raise ValueError(
-            f"Table S8 is missing the required column(s) {missing}. Found: {raw.columns[:8]}."
+            f"{label} is missing the required column(s) {missing}. Found: {raw.columns[:8]}."
         )
     frame = (
-        raw.select([pl.col(source).alias(target) for source, target in S8_COLUMNS.items()])
-        .with_columns(pl.all().str.strip_chars())
-        .filter(pl.col("compound_name").is_not_null() & (pl.col("compound_name") != ""))
+        raw.select([pl.col(source).alias(target) for source, target in columns.items()])
+        .with_columns(pl.all().str.strip_chars().replace("", None))
+        .filter(pl.col("compound_name").is_not_null())
     )
-    for column in _NUMERIC_COLUMNS:
-        parsed = frame[column].cast(pl.Float64, strict=False)
-        if parsed.null_count():
-            raise ValueError(f"Table S8 column '{column}' holds a value that is not a number.")
+    for column in numeric:
+        text = frame[column]
+        parsed = text.cast(pl.Float64, strict=False)
+        allowed = text.null_count() if column in (nullable or set()) else 0
+        if parsed.null_count() > allowed:
+            raise ValueError(f"{label} column '{column}' holds a value that is not a number.")
         frame = frame.with_columns(parsed.alias(column))
     return frame
 
 
-def reduce_to_compounds(s8: pl.DataFrame) -> pl.DataFrame:
-    """Reduce Table S8 to one row per compound: its best-morphology dose.
+def tested_doses(features: pl.DataFrame) -> pl.DataFrame:
+    """Return the doses each treated compound was measured at.
+
+    Args:
+        features: The published feature frame, after any plate exclusion; needs
+            ``cbkid``, ``pert_type`` and ``cmpd_conc``.
+
+    Returns:
+        One row per distinct ``(cbkid, dose_um)``, sorted; a missing dose is dropped.
+    """
+    return (
+        features.filter(pl.col("pert_type") == "trt")
+        .select(pl.col("cbkid"), pl.col(DOSE_COLUMN).cast(pl.Float64).alias("dose_um"))
+        .drop_nulls()
+        .unique()
+        .sort(["cbkid", "dose_um"])
+    )
+
+
+def reduce_to_compounds(s8: pl.DataFrame, by: str = "compound_name") -> pl.DataFrame:
+    """Reduce scored rows to one per compound: its best-morphology dose.
 
     Duplicated ``(name, dose)`` rows simply take part in the max, so they never
     add rows. A tie on the score takes the lower dose.
 
     Args:
-        s8: The loaded sheet, from ``load_table_s8``.
+        s8: The loaded sheet, from ``load_table_s8``, or its rows joined to ids.
+        by: The column naming a compound.
 
     Returns:
-        One row per ``compound_name``, sorted by name.
+        One row per ``by`` value, sorted by it.
     """
     return (
         s8.sort(
-            ["compound_name", "morphology_score", "dose_um"],
-            descending=[False, True, False],
-            nulls_last=True,
+            [by, "morphology_score", "dose_um"], descending=[False, True, False], nulls_last=True
         )
-        .group_by("compound_name", maintain_order=True)
+        .group_by(by, maintain_order=True)
         .first()
     )
+
+
+def _dose_key(column: pl.Expr) -> pl.Expr:
+    """Key a dose by its value rounded to ``DOSE_DECIMALS``, as an integer."""
+    return (column * 10**DOSE_DECIMALS).round(0).cast(pl.Int64)
 
 
 def treated_ids(features: pl.DataFrame) -> list[str]:
@@ -187,13 +299,22 @@ def _match_name(
 def build_compound_table(
     compound_index: pl.DataFrame,
     treated: list[str],
-    reduced: pl.DataFrame,
+    s8: pl.DataFrame,
+    doses: pl.DataFrame,
+    s9: pl.DataFrame | None = None,
 ) -> tuple[pl.DataFrame, dict[str, Any]]:
-    """Join each treated compound to its Table S8 scores by name.
+    """Join each treated compound to its Table S8 scores by name and dose.
 
     Names are matched on the exact ``pert_iname`` first, then on it case-folded,
-    then on the index's CBCS ``name`` case-folded. Two ids may share one S8 name;
-    both rows then show its score, and the name is reported.
+    then on the index's CBCS ``name`` case-folded. A compound then takes only the
+    S8 rows at doses it was measured at — S8's rounded 1 and 3 µM mapped back to
+    0.833333 and 3.333333, every dose compared at 3 dp — and of those its
+    best-morphology dose. Two ids may share one S8 name; each scores at its own
+    doses only, and the name is reported. An id whose name matches but none of
+    whose doses does stays unscored, and is reported too.
+
+    DIPL comes from Table S9 at the row's chosen dose, the higher value where S9
+    repeats the pair; without S9, or without a value there, it is null.
 
     The table's ``name`` is what the reader is shown, by the rule every compound
     label uses (``compound_name``): the CBCS name, or ``pert_iname`` when that is
@@ -202,11 +323,14 @@ def build_compound_table(
     Args:
         compound_index: The index precompute builds (``compounds.parquet``).
         treated: The treated ids, from ``treated_ids``.
-        reduced: Table S8 reduced to one row per compound.
+        s8: Table S8, from ``load_table_s8``.
+        doses: The measured doses, from ``tested_doses``.
+        s9: Table S9, from ``load_table_s9``, or ``None``.
 
     Returns:
         The table (``TABLE_COLUMNS``, sorted by ``cbkid``) and a JSON-serialisable
-        report: ``n_rows``, ``n_scored``, ``unmatched_names``, ``shared_names``.
+        report: ``n_rows``, ``n_scored``, ``n_dipl``, ``unmatched_names``,
+        ``shared_names`` and ``name_but_not_dose`` (ids).
     """
     index = compound_index.with_columns(
         [
@@ -216,7 +340,7 @@ def build_compound_table(
         ]
     ).filter(pl.col("cbkid").is_in(treated))
 
-    names = reduced["compound_name"].to_list()
+    names = s8["compound_name"].unique(maintain_order=True).to_list()
     exact = set(names)
     folded: dict[str, str] = {}
     for name in names:
@@ -231,14 +355,44 @@ def build_compound_table(
         ),
     )
 
-    table = index.join(reduced, on="compound_name", how="left").select(TABLE_COLUMNS).sort("cbkid")
+    s8_keyed = s8.with_columns(
+        _dose_key(pl.col("dose_um").replace(S8_DOSE_MAP)).alias("dose_key")
+    ).drop("dose_um")
+    scored = reduce_to_compounds(
+        index.select("cbkid", "compound_name")
+        .join(doses.select("cbkid", "dose_um"), on="cbkid")
+        .with_columns(_dose_key(pl.col("dose_um")).alias("dose_key"))
+        .join(s8_keyed, on=["compound_name", "dose_key"]),
+        by="cbkid",
+    ).select("cbkid", "dose_um", "dose_key", *_NUMERIC_COLUMNS[1:])
+
+    dipl = (
+        s9.group_by("compound_name", _dose_key(pl.col("dose_um")).alias("dose_key")).agg(
+            pl.col(DIPL_COLUMN).max()
+        )
+        if s9 is not None
+        else pl.DataFrame(
+            schema={"compound_name": pl.String, "dose_key": pl.Int64, DIPL_COLUMN: pl.Float64}
+        )
+    )
+
+    table = (
+        index.join(scored, on="cbkid", how="left")
+        .join(dipl, on=["compound_name", "dose_key"], how="left")
+        .select(TABLE_COLUMNS)
+        .sort("cbkid")
+    )
 
     used = Counter(match for match in matches if match is not None)
     report = {
         "n_rows": table.height,
         "n_scored": table.filter(pl.col("morphology_score").is_not_null()).height,
+        "n_dipl": table.filter(pl.col(DIPL_COLUMN).is_not_null()).height,
         "unmatched_names": sorted(set(names) - set(used)),
         "shared_names": sorted(name for name, count in used.items() if count > 1),
+        "name_but_not_dose": sorted(
+            set(index.filter(pl.col("compound_name").is_not_null())["cbkid"]) - set(scored["cbkid"])
+        ),
     }
     return table, report
 
@@ -270,7 +424,7 @@ def table_rows(frame: pl.DataFrame) -> list[list[str]]:
     """
     return [
         [
-            _cell(row[column]) if column in _NUMERIC_COLUMNS else row[column] or ""
+            _cell(row[column]) if column in _DISPLAY_NUMERIC_COLUMNS else row[column] or ""
             for column in TABLE_COLUMNS
         ]
         for row in frame.select(TABLE_COLUMNS).iter_rows(named=True)

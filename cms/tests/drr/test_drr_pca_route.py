@@ -465,7 +465,7 @@ class DrrPcaPrecomputeTests(TestCase):
             )
 
     def _write_table_s8(self) -> Path:
-        """Write a two-dose Table S8 scoring CBK1's CBCS name only."""
+        """Write a two-dose Table S8 scoring CBK1's CBCS name only, at its measured 10 µM."""
         workbook = Workbook()
         sheet = workbook.active
         sheet.append(
@@ -477,7 +477,7 @@ class DrrPcaPrecomputeTests(TestCase):
                 "Infection rate (%)",
             ]
         )
-        sheet.append(["compoundA", "1", 0.8, 100, 20])
+        sheet.append(["compoundA", "10", 0.8, 100, 20])
         sheet.append(["compoundA", "0.3", 0.1, 104, 95])
         path = self.base / "s8.xlsx"
         workbook.save(path)

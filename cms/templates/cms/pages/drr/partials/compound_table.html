@@ -1,6 +1,7 @@
 {% comment %}
 The compound table (FREYA-3011): one row per treated compound, carrying the two
-A549-ACE2 summary scores Table S8 publishes.
+A549-ACE2 summary scores Table S8 publishes and Table S9's 24 h DIPL at the same
+dose (FREYA-2540).
 
 The body is the portal's shared data_table_content.html partial, so this wrapper
 recreates the three ids that partial and its htmx controls key on — the controls
@@ -21,7 +22,7 @@ always carries the rows the table counts.
             <p class="my-0">
                 Each row is one compound tested in this screen. Compounds were tested at several
                 doses, and each row shows the dose with the best morphology score, along with the
-                infection rate and cell count at that dose.
+                infection rate, cell count and 24 h DIPL at that dose.
             </p>
             <ul class="mt-2 list-disc space-y-1 pl-5">
                 <li>
@@ -31,21 +32,23 @@ always carries the rows the table counts.
                 <li>
                     "Not reported" means the study didn't score that compound, not that it scored
                     zero. Only compounds picked from the earlier primary screen were scored here.
+                    For 24 h DIPL it means phospholipidosis wasn't measured at the row's dose.
                 </li>
                 <li>
-                    Cytopathic effect (CPE) and phospholipidosis aren't shown. The CPE assay was not
-                    run on this cell line, and phospholipidosis is not included yet.
+                    Cytopathic effect (CPE) isn't shown, because the CPE assay was not run on this
+                    cell line.
                 </li>
                 <li>
                     "Hits only" shows compounds with a morphology score above
                     {{ compound_table.hit_threshold }}, the cut-off the study uses. There is no
                     preset filter for the infection rate, because the study didn't publish a cut-off
-                    for this cell line.
+                    for this cell line. For DIPL, set a range using the study's bands, described in
+                    "How the scores are calculated".
                 </li>
             </ul>
             <p class="mt-2 mb-0 text-xs">
                 Scores from Asp et al., 2026, <span class="italic">iScience</span> 29, 116673,
-                Table S8 (CC BY 4.0).
+                Tables S8 and S9 (CC BY 4.0).
             </p>
         </div>
 
@@ -62,7 +65,7 @@ always carries the rows the table counts.
                 </span>
             </summary>
             <div class="border-t border-pp-pale-grey/20 p-4 text-sm text-pp-dark-grey">
-                <dl class="grid gap-6 md:grid-cols-3">
+                <dl class="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
                     <div>
                         <dt class="font-semibold text-pp-almost-black">Morphology score</dt>
                         <dd class="mt-1 font-medium text-pp-almost-black">
@@ -105,11 +108,26 @@ always carries the rows the table counts.
                             of the infected DMSO control wells.
                         </dd>
                     </div>
+                    <div>
+                        <dt class="font-semibold text-pp-almost-black">24 h DIPL (%)</dt>
+                        <dd class="mt-1 font-medium text-pp-almost-black">
+                            Lower is better. The study's bands are below 9 % no significant DIPL,
+                            9–20 % low, 20–100 % moderate to high, and above 100 % very high.
+                        </dd>
+                        <dd class="mt-2">
+                            Drug-induced phospholipidosis (DIPL) is an unwanted effect where fatty
+                            molecules build up inside cells. A separate test on the same cell line
+                            stained these deposits 24 hours after treatment and measured the average
+                            area of stained spots per cell. The 9 % cut-off is the DMSO control
+                            wells' mean plus three standard deviations. Wells excluded for toxicity
+                            have no value.
+                        </dd>
+                    </div>
                 </dl>
                 <p class="mt-4 mb-0 text-xs">
                     Source: Asp et al., 2026, <span class="italic">iScience</span> 29, 116673
-                    (methods and the Table S8 legend), and the authors' notes on how the table was
-                    processed.
+                    (methods and the legends of Tables S8 and S9), and the authors' notes on how
+                    the table was processed.
                 </p>
             </div>
         </details>
@@ -172,6 +190,24 @@ always carries the rows the table counts.
                            hx-include="#data-table-{{ t.table_id }}-controls"
                            hx-indicator="#data-table-{{ t.table_id }}-loading">
                     <input type="number" step="any" name="inf_max" value="{{ filters.inf_max|default:'' }}" placeholder="max" aria-label="Infection rate, maximum"
+                           class="input input-sm input-bordered w-full"
+                           hx-get="{{ t.table_url }}" hx-trigger="input changed delay:400ms"
+                           hx-target="#data-table-{{ t.table_id }}-content"
+                           hx-include="#data-table-{{ t.table_id }}-controls"
+                           hx-indicator="#data-table-{{ t.table_id }}-loading">
+                </div>
+            </fieldset>
+
+            <fieldset class="form-control">
+                <legend class="label-text text-xs">24 h DIPL (%)</legend>
+                <div class="flex gap-2">
+                    <input type="number" step="any" name="dipl_min" value="{{ filters.dipl_min|default:'' }}" placeholder="min" aria-label="24 h DIPL, minimum"
+                           class="input input-sm input-bordered w-full"
+                           hx-get="{{ t.table_url }}" hx-trigger="input changed delay:400ms"
+                           hx-target="#data-table-{{ t.table_id }}-content"
+                           hx-include="#data-table-{{ t.table_id }}-controls"
+                           hx-indicator="#data-table-{{ t.table_id }}-loading">
+                    <input type="number" step="any" name="dipl_max" value="{{ filters.dipl_max|default:'' }}" placeholder="max" aria-label="24 h DIPL, maximum"
                            class="input input-sm input-bordered w-full"
                            hx-get="{{ t.table_url }}" hx-trigger="input changed delay:400ms"
                            hx-target="#data-table-{{ t.table_id }}-content"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tempfile
@@ -238,8 +239,12 @@ class DrrPrecomputeTests(TestCase):
                 **extra,
             )
 
-    def _write_table_s8(self, morphology: object = 0.8) -> Path:
-        """Write a two-dose Table S8 naming CBK1's CBCS name, doses stored as text."""
+    def _write_table_s8(self, morphology: object = 0.8, best_dose: str = "10") -> Path:
+        """Write a two-dose Table S8 naming CBK1's CBCS name, doses stored as text.
+
+        CBK1 is measured at 10 µM only, so its best dose must be 10 for it to score:
+        the table joins on name and dose (FREYA-2540).
+        """
         workbook = Workbook()
         sheet = workbook.active
         sheet.append(
@@ -251,9 +256,21 @@ class DrrPrecomputeTests(TestCase):
                 "Infection rate (%)",
             ]
         )
-        sheet.append(["compoundA", "1", morphology, 100, 20])
+        sheet.append(["compoundA", best_dose, morphology, 100, 20])
         sheet.append(["compoundA", "0.3", 0.1, 104, 95])
         path = self.base / "s8.xlsx"
+        workbook.save(path)
+        return path
+
+    def _write_table_s9(self, dipl: str = "12.5") -> Path:
+        """Write Table S9's %DIPL sheet: compoundA at CBK1's 10 µM and at a dose it lacks."""
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "%DIPL"
+        sheet.append(["Compound_name", "concentration (uM)", "24h DIPL (%)", "24h cell count"])
+        sheet.append(["compoundA", "10", dipl, "180"])
+        sheet.append(["compoundA", "0.833333333", "99", "200"])
+        path = self.base / "s9.xlsx"
         workbook.save(path)
         return path
 
@@ -1253,9 +1270,76 @@ class DrrPrecomputeTests(TestCase):
         cbk1 = table.row(0, named=True)
         self.assertEqual(
             (cbk1["morphology_score"], cbk1["infection_rate_pct"], cbk1["dose_um"]),
-            (0.8, 20.0, 1.0),
+            (0.8, 20.0, 10.0),
         )
         self.assertIsNone(table.row(1, named=True)["morphology_score"])
+
+    def test_table_s9_writes_the_dipl_column_at_each_rows_dose(self) -> None:
+        """CBK1 takes S9's 10 µM reading, not the higher one at a dose it was not tested at."""
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+
+        self.assertEqual(table["dipl_24h_pct"].to_list(), [12.5, None])
+
+    def test_without_table_s9_the_dipl_column_is_null(self) -> None:
+        """The column is written either way, empty, and the summary names no S9 workbook."""
+        self._run(table_s8=str(self._write_table_s8()))
+
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual(table["dipl_24h_pct"].null_count(), table.height)
+        self.assertEqual(block["n_dipl"], 0)
+        self.assertIsNone(block["table_s9"])
+
+    def test_summary_records_table_s9_and_the_dose_join(self) -> None:
+        """The table block names S9 and its digest, counts DIPL rows, lists name-only ids."""
+        s9_path = self._write_table_s9()
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(s9_path))
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual(
+            block["table_s9"],
+            {"filename": "s9.xlsx", "sha256": hashlib.sha256(s9_path.read_bytes()).hexdigest()},
+        )
+        self.assertEqual(block["n_dipl"], 1)
+        self.assertEqual(block["name_but_not_dose"], [])
+
+        self._run(table_s8=str(self._write_table_s8(best_dose="1")), table_s9=str(s9_path))
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual((block["n_scored"], block["n_dipl"]), (0, 0))
+        self.assertEqual(block["name_but_not_dose"], ["CBK1"])
+
+    def test_a_changed_table_s9_moves_the_inputs_digest(self) -> None:
+        """S9 is an input like S8: another reading is another data set."""
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+        first = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self._run(
+            table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9(dipl="40"))
+        )
+        second = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertNotEqual(first["source"]["inputs_sha256"], second["source"]["inputs_sha256"])
+
+    def test_table_s9_without_table_s8_fails_before_anything_is_written(self) -> None:
+        """S9 only fills a column of the S8 table, so alone it is a mistake, not a no-op."""
+        with self.assertRaisesMessage(CommandError, "--table-s9 needs --table-s8"):
+            self._run(table_s9=str(self._write_table_s9()))
+
+        self.assertFalse(self.out_dir.exists())
+
+    def test_a_malformed_table_s9_fails_before_anything_is_written(self) -> None:
+        """A non-numeric DIPL stops the run with no artefact directory created."""
+        with self.assertRaisesMessage(CommandError, "dipl_24h_pct"):
+            self._run(
+                table_s8=str(self._write_table_s8()),
+                table_s9=str(self._write_table_s9(dipl="n/a")),
+            )
+
+        self.assertFalse(self.out_dir.exists())
 
     def test_summary_records_the_table_and_its_source(self) -> None:
         """The table block names the workbook, its digest and what the join did."""
@@ -1285,6 +1369,8 @@ class DrrPrecomputeTests(TestCase):
     def test_the_workbook_is_never_copied_into_media(self) -> None:
         """Only the derived table lands under media; the xlsx stays where it was."""
         self._run(table_s8=str(self._write_table_s8()))
+
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
 
         self.assertEqual(list(self.media.rglob("*.xlsx")), [])
 
