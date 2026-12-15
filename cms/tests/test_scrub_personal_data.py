@@ -5,6 +5,7 @@ from io import StringIO
 from unittest import mock
 
 from allauth.account.models import EmailAddress
+from allauth.mfa.models import Authenticator
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -65,6 +66,9 @@ class ScrubTestCase(TestCase):
         UserProfile.get_for_user(cls.editor)
         EmailAddress.objects.create(
             user=cls.editor, email="scrubtest@example.com", verified=True, primary=True
+        )
+        Authenticator.objects.create(
+            user=cls.editor, type=Authenticator.Type.TOTP, data={"secret": "12345678901234567890"}
         )
 
         # Content: a page owned and locked by the editor, and an uploaded image
@@ -166,6 +170,7 @@ class DeleteUsersTests(ScrubTestCase):
         self.assertIn("wagtailcore.PageSubscription: 1", output)
         self.assertIn("wagtailusers.UserProfile:", output)
         self.assertIn("account.EmailAddress: 1", output)
+        self.assertIn("mfa.Authenticator: 1", output)
 
     def test_deletes_rows_that_only_exist_for_users(self):
         """Profiles, comments, replies, subscriptions and group memberships are gone."""
@@ -182,6 +187,12 @@ class DeleteUsersTests(ScrubTestCase):
         scrub()
 
         self.assertFalse(EmailAddress.objects.exists())
+
+    def test_deletes_mfa_authenticators(self):
+        """django-allauth MFA authenticators (TOTP secrets, recovery codes) are deleted."""
+        scrub()
+
+        self.assertFalse(Authenticator.objects.exists())
 
     def test_keeps_content_without_its_users(self):
         """Pages, images and groups stay; their user references are emptied."""
@@ -324,6 +335,15 @@ class LeftoverCheckTests(ScrubTestCase):
         with (
             mock.patch.object(Command, "delete_users"),
             self.assertRaisesMessage(CommandError, User._meta.label),
+        ):
+            scrub()
+        self.assert_nothing_scrubbed()
+
+    def test_fails_if_an_mfa_authenticator_is_left(self):
+        """MFA secrets are checked directly, not only through their user being deleted."""
+        with (
+            mock.patch.object(Command, "delete_users"),
+            self.assertRaisesMessage(CommandError, Authenticator._meta.label),
         ):
             scrub()
         self.assert_nothing_scrubbed()

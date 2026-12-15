@@ -4,7 +4,8 @@ Used to make a snapshot of production that can be shared with other deployed or 
 
 Personal data removal handled in 2 ways:
 1. All users are deleted via Django, and on_delete cascades to remove rows linked to the user
-    by foreign keys (such as profiles, API tokens, django-allauth email addresses, comments).
+    by foreign keys (such as profiles, API tokens, comments, django-allauth email addresses and
+    MFA authenticators).
 2. Some private data that is not autodeleted by Django when the user is deleted is manually removed
     (sessions and form submissions) or replaced (view restriction passwords).
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 import secrets
 
 from allauth.account.models import EmailAddress
+from allauth.mfa.models import Authenticator
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
@@ -33,11 +35,10 @@ from wagtail.models import APIToken, CollectionViewRestriction, PageViewRestrict
 # These models put pages and collections behind a password, which is stored in plaintext in the db.
 VIEW_RESTRICTIONS = (PageViewRestriction, CollectionViewRestriction)
 
-# Future-proofing: allauth apps we may enable later (MFA, user sessions, OIDC) and their
+# Future-proofing: allauth apps we may enable later (user sessions, OIDC) and their
 # db models that contain personal/private data.
 # If their app is installed, the leftover check also requires these to be empty.
 FUTURE_ALLAUTH_MODELS = {
-    "allauth.mfa": ["mfa.Authenticator"],
     "allauth.usersessions": ["usersessions.UserSession"],
     "allauth.socialaccount": [
         "socialaccount.SocialAccount",
@@ -129,7 +130,14 @@ class Command(BaseCommand):
 
     def check_for_leftovers(self, original_passwords: set[str]) -> None:
         """Fail if any of the models to check still have rows, or a password is unchanged."""
-        models_to_check = [get_user_model(), Session, APIToken, EmailAddress, FormSubmission]
+        models_to_check = [
+            get_user_model(),
+            Session,
+            APIToken,
+            EmailAddress,
+            Authenticator,
+            FormSubmission,
+        ]
         for app, labels in FUTURE_ALLAUTH_MODELS.items():
             if apps.is_installed(app):
                 models_to_check += [apps.get_model(label) for label in labels]
