@@ -320,7 +320,7 @@ class DrrPopulationLabelTests(SimpleTestCase):
         """Infected and uninfected are the DMSO controls, named as the authors name them."""
         self.assertEqual(population_label("negcon"), "Infected control (DMSO)")
         self.assertEqual(population_label("non-inf"), "Uninfected control (DMSO)")
-        self.assertEqual(population_label("poscon"), "Positive control")
+        self.assertEqual(population_label("poscon"), "Cell Painting positive control")
         self.assertEqual(population_label("trt"), "Treated")
 
     def test_the_pca_legend_names_every_population_and_no_token(self) -> None:
@@ -334,7 +334,7 @@ class DrrPopulationLabelTests(SimpleTestCase):
             [trace["name"] for trace in pca["data"]],
             [
                 "Treated",
-                "Positive control",
+                "Cell Painting positive control",
                 "Infected control (DMSO)",
                 "Uninfected control (DMSO)",
                 "1 µM",
@@ -475,7 +475,7 @@ class DrrFigureClipTests(SimpleTestCase):
         """A fixed order, so the digest it feeds is stable across runs."""
         self.assertEqual(
             figure_basis_token(self.columns),
-            "figure-basis:7:50.0:min-nuclei-50:labels-9b654e1eb7fc",
+            "figure-basis:7:50.0:min-nuclei-50:labels-ec031852a788",
         )
 
     def test_the_basis_token_moves_with_the_bound_and_with_the_basis(self) -> None:
@@ -483,7 +483,7 @@ class DrrFigureClipTests(SimpleTestCase):
         with patch("dashboard_visualisation.drr.figures.FIGURE_CLIP_BOUND", 25.0):
             self.assertEqual(
                 figure_basis_token(self.columns),
-                "figure-basis:7:25.0:min-nuclei-50:labels-9b654e1eb7fc",
+                "figure-basis:7:25.0:min-nuclei-50:labels-ec031852a788",
             )
 
         self.assertNotEqual(
@@ -525,7 +525,11 @@ NEAR_EMPTY_WELL = 3
 ON_THRESHOLD_WELL = 4
 TREATED_WELLS = [0, 1, 2, 4]
 ANTIVIRAL_WELLS = {"Remdesivir": [8, 9], "Nirmatrelvir": [10], "GC376": [11]}
-CONTROL_TRACES = ["Positive control", "Infected control (DMSO)", "Uninfected control (DMSO)"]
+CONTROL_TRACES = [
+    "Cell Painting positive control",
+    "Infected control (DMSO)",
+    "Uninfected control (DMSO)",
+]
 
 # A second component for the variance-share test: the near-empty well is the
 # outlier on it, so the shares move when it enters the fit.
@@ -757,7 +761,7 @@ class DrrPcaStylingTests(SimpleTestCase):
             [trace["name"] for trace in self.pca["data"]],
             [
                 "Treated",
-                "Positive control",
+                "Cell Painting positive control",
                 "Infected control (DMSO)",
                 "Uninfected control (DMSO)",
                 "Remdesivir",
@@ -774,7 +778,7 @@ class DrrPcaStylingTests(SimpleTestCase):
             {trace["name"]: trace["marker"]["color"] for trace in _well_traces(self.pca)},
             {
                 "Treated": "#d8d8d8",
-                "Positive control": "#55585a",
+                "Cell Painting positive control": "#55585a",
                 "Infected control (DMSO)": "#a0302c",
                 "Uninfected control (DMSO)": "#4770b1",
                 "Remdesivir": "#f3b153",
