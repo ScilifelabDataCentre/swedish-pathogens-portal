@@ -36,12 +36,16 @@ from .figures import (
 )
 from .loader import FeatureTable, load_compound_names, load_feature_table, load_metadata
 from .plates import (
+    ARCHIVE_GIB,
     EXCLUDED_PLATES,
+    PLATE_MAP_COLUMNS,
+    build_plate_map,
     exclude_plates,
     excluded_plates,
     load_plate_metadata,
     plate_basis_report,
     plate_basis_token,
+    plate_manifest,
     unresolved_rows,
 )
 from .radar import (
@@ -72,6 +76,7 @@ from .table import (
 )
 
 __all__ = [
+    "ARCHIVE_GIB",
     "DIPL_COLUMN",
     "EXCLUDED_PLATES",
     "FIGURE_CLIP_BOUND",
@@ -81,6 +86,7 @@ __all__ = [
     "PCA_COLOURINGS",
     "PCA_DEFAULT_COLOURING",
     "PCA_FIGURE_HEIGHT",
+    "PLATE_MAP_COLUMNS",
     "POPULATION_LABELS",
     "POPULATION_LEGEND_TITLE",
     "SNIPPET_FIGURE_BYTE_CEILING",
@@ -97,6 +103,7 @@ __all__ = [
     "build_compound_table",
     "build_figure_bundle",
     "build_name_lookup",
+    "build_plate_map",
     "build_ring",
     "build_summary",
     "channel_map",
@@ -121,6 +128,7 @@ __all__ = [
     "pca_fit_report",
     "plate_basis_report",
     "plate_basis_token",
+    "plate_manifest",
     "population_label",
     "present_channels",
     "reconciliation_report",

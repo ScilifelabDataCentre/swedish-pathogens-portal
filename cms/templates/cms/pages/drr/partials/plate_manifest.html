@@ -1,0 +1,39 @@
+{% comment %}
+The plate manifest (FREYA-2582): the upstream plate archives holding the compounds
+the table's current selection shows. compound_table.html renders it inside
+#drr-plate-manifest-content, and the plates/ route returns it alone to the htmx
+refresh that follows each table swap. The links are built from the root stored
+at precompute time; nothing is requested upstream to render them.
+
+Copy discipline: the archive publishes one bundle per plate. Never say it cannot
+serve less — it honours byte ranges.
+{% endcomment %}
+{% load humanize %}
+{% with manifest=plate_manifest %}
+    <p class="my-0 text-sm text-pp-dark-grey">
+        Raw images stay with the upstream archive, and the archive publishes one bundle per plate, ~{{ manifest.archive_gib }} GiB each.
+        A plate holds many compounds, so each link is a whole plate rather than only the wells of your selection.
+        This page covers the {{ manifest.n_plates_deposited }} deposited plates.
+    </p>
+    {% if manifest.archives %}
+        <p class="mt-2 mb-0 text-sm font-semibold text-pp-almost-black">
+            The {{ manifest.n_compounds|intcomma }} compound{{ manifest.n_compounds|pluralize }} in your selection sit on {{ manifest.n_plates }} plate archive{{ manifest.n_plates|pluralize }}, about {{ manifest.total_gib|intcomma }} GiB in total.
+        </p>
+        <ul class="mt-2 grid list-none gap-1 pl-0 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            {% for archive in manifest.archives %}
+                <li>
+                    <a href="{{ archive.url }}" class="link" rel="noopener noreferrer">Plate {{ archive.plate_stem }}</a>
+                    <span class="text-xs text-pp-dark-grey">(~{{ manifest.archive_gib }} GiB)</span>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="mt-2 mb-0 text-sm font-semibold text-pp-almost-black">
+            No plates: no compound in the table matches your current selection.
+        </p>
+    {% endif %}
+    <p class="mt-2 mb-0 text-xs text-pp-dark-grey">
+        The archives are served by EMBL-EBI's BioImage Archive, not by the portal.
+        Raw imagery is not covered by this page's reuse statement; it is governed by that repository's own terms.
+    </p>
+{% endwith %}
