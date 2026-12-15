@@ -52,7 +52,7 @@ POSITIVE_CONTROL_POPULATION = "poscon"
 POPULATION_LABELS: dict[str, str] = {
     BASELINE_POPULATION: "Infected control (DMSO)",
     INFECTED_POPULATION: "Uninfected control (DMSO)",
-    POSITIVE_CONTROL_POPULATION: "Positive control",
+    POSITIVE_CONTROL_POPULATION: "Cell Painting positive control",
     TREATMENT_POPULATION: "Treated",
 }
 POPULATION_LEGEND_TITLE = "Well population"

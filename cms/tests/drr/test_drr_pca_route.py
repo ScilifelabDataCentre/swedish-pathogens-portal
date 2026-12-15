@@ -140,7 +140,7 @@ MORPHOLOGY_SCORES: dict[str, float | None] = {
 
 # The traces every colouring keeps, in their place on top.
 KEPT_TRACES = [
-    "Positive control",
+    "Cell Painting positive control",
     "Infected control (DMSO)",
     "Uninfected control (DMSO)",
     "Remdesivir",

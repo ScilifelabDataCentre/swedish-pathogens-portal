@@ -295,7 +295,9 @@ class TestDrrDatasetPageRender(DrrDatasetPageTestCase):
         self.assertContains(response, "Well populations")
         self.assertContains(response, "Treated: 6,800")
         self.assertContains(response, "Infected control (DMSO): 900")
-        self.assertContains(response, "Positive control: 598")
+        self.assertContains(response, "Cell Painting positive control: 598")
+        # The longest names wrap at 320 px, so the badge grows instead of overflowing.
+        self.assertContains(response, 'class="badge badge-outline h-auto">Treated: 6,800')
         self.assertNotContains(response, "negcon")
         self.assertNotContains(response, "poscon")
         self.assertNotContains(response, "trt:")
