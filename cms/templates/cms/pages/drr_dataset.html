@@ -48,6 +48,20 @@
     </dl>
 {% endif %}
 
+{% comment %}
+Editorial content: prose plus server-side PlotlyFigureBlocks, rendered via the
+inherited context (figures + source_file_hash set by DashboardPage.get_context).
+It comes before the summary panel, so the page's introduction opens it and can
+change without a deploy (FREYA-3240). drr_content is the stream without any PCA
+block (FREYA-3201): the PCA and the radars are not placed here, they render from
+the partials below.
+{% endcomment %}
+{% if page.show_toc %}
+    {% content_with_toc drr_content %}
+{% else %}
+    {% include_block drr_content %}
+{% endif %}
+
 {# Summary-statistics panel (DrrDatasetData.summary). #}
 {% if summary %}
     <section aria-labelledby="drr-summary-heading" class="mb-8">
@@ -148,18 +162,6 @@
     </section>
 {% endif %}
 
-{% comment %}
-Editorial content: prose plus server-side PlotlyFigureBlocks, rendered via the
-inherited context (figures + source_file_hash set by DashboardPage.get_context).
-drr_content is the stream without any PCA block (FREYA-3201): the PCA and the
-radars are not placed here, they render from the partials below.
-{% endcomment %}
-{% if page.show_toc %}
-    {% content_with_toc drr_content %}
-{% else %}
-    {% include_block drr_content %}
-{% endif %}
-
 {% include "cms/pages/drr/partials/pca_plot.html" %}
 
 {% include "cms/pages/drr/partials/compound_table.html" %}
@@ -190,6 +192,11 @@ single-line only, and a multi-line one renders verbatim into the page.
             {% endif %}
         </div>
 
+        {# Each download says what it holds (FREYA-3240); the columns are the loader's. #}
+        {% if download_urls.csv or download_urls.parquet %}
+            <p class="mt-3 text-sm text-pp-dark-grey">Each row is one profile: the plate, well, compound, dose and population it comes from, then every feature column as delivered.</p>
+        {% endif %}
+
         {% comment %}
         The raw-image button leaves the portal, so it says which screen's imagery
         it opens and where that lives (FREYA-2581 / 2539).
@@ -215,7 +222,8 @@ single-line only, and a multi-line one renders verbatim into the page.
         JavaScript and no htmx.
         {% endcomment %}
         {% if compounds %}
-            <form method="get" action="{{ download_urls.compound_base }}" class="mt-4 flex w-full flex-col gap-3 sm:flex-row sm:items-center">
+            <p class="mt-4 text-sm text-pp-dark-grey">One compound's rows of the same table, as a CSV file.</p>
+            <form method="get" action="{{ download_urls.compound_base }}" class="mt-2 flex w-full flex-col gap-3 sm:flex-row sm:items-center">
                 <label for="drr-compound" class="sr-only">Compound</label>
                 <select id="drr-compound" name="cbkid" class="select select-bordered w-full sm:w-auto">
                     {% for compound in compounds %}
