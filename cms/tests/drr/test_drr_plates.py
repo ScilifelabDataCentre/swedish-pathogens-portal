@@ -220,13 +220,14 @@ def _manifest_table() -> FeatureTable:
         {
             "Metadata_Barcode": ["P1", "P1", "P2", "P2", "P3", "P1", "P2", "P3"],
             "Metadata_Well": ["A01", "A02", "A01", "A02", "A01", "A02", "A02", "A02"],
+            "pert_type": ["trt"] * 5 + ["negcon"] * 3,
             "cbkid": ["CBK1", "CBK1", "CBK1", "CBK2", "CBK2", "[dmso]", "[dmso]", "[dmso]"],
             "AreaShape_Area_nuclei": [1.0] * 8,
         }
     )
     return FeatureTable(
         frame=frame,
-        metadata_columns=["Metadata_Barcode", "Metadata_Well", "cbkid"],
+        metadata_columns=["Metadata_Barcode", "Metadata_Well", "pert_type", "cbkid"],
         feature_columns=["AreaShape_Area_nuclei"],
     )
 
@@ -247,7 +248,13 @@ class BuildPlateMapTests(SimpleTestCase):
             ],
         )
         self.assertEqual(plate_map.height, plate_map.unique().height)
-        self.assertEqual(plate_map.height, 2 + 2 + 3)
+        self.assertEqual(plate_map.height, 2 + 2)
+
+    def test_only_treated_wells_are_mapped(self) -> None:
+        """Controls never reach the compound table, so their plates are not mapped."""
+        plate_map = build_plate_map(_manifest_table(), MANIFEST_METADATA)
+
+        self.assertEqual(sorted(set(plate_map["cbkid"])), ["CBK1", "CBK2"])
 
     def test_a_row_with_no_deposited_image_maps_to_no_archive(self) -> None:
         """An unresolved (plate, well) adds nothing rather than a null archive."""

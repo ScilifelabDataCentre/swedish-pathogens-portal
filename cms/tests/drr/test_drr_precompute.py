@@ -1099,7 +1099,7 @@ class DrrPrecomputeTests(TestCase):
     # The plate manifest's map and root (FREYA-2582).
 
     def test_the_plate_map_is_written_one_row_per_compound_and_archive(self) -> None:
-        """plates.parquet holds (cbkid, plate_stem, archive_path), wells collapsed."""
+        """plates.parquet holds (cbkid, plate_stem, archive_path) of treated wells, collapsed."""
         self._run()
 
         plate_map = pl.read_parquet(self.out_dir / "plates.parquet")
@@ -1109,8 +1109,6 @@ class DrrPrecomputeTests(TestCase):
             plate_map.rows(),
             [
                 ("CBK1", "P1", "covid-repurpose/P1_SSS-val_2023.ome.zarr.zip"),
-                ("CBK2", "P1", "covid-repurpose/P1_SSS-val_2023.ome.zarr.zip"),
-                ("CBK2", "P2", "covid-repurpose/P2_SSS-val_2023.ome.zarr.zip"),
                 ("CBK3", "P2", "covid-repurpose/P2_SSS-val_2023.ome.zarr.zip"),
             ],
         )

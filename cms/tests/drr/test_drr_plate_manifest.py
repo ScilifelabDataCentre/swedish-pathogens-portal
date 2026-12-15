@@ -76,7 +76,11 @@ class TestDrrPlateManifest(DrrDownloadRouteTestCase):
         query = "search=kinase&morph_min=0.5"
         exported = pl.read_csv(self.download("download/filtered/csv/?" + query).content)
         archives = sorted(
-            set(self.plate_map.filter(pl.col("cbkid").is_in(exported["cbkid"]))["archive_path"])
+            set(
+                self.plate_map.filter(pl.col("cbkid").is_in(exported["cbkid"].to_list()))[
+                    "archive_path"
+                ]
+            )
         )
 
         response = self.htmx(query)

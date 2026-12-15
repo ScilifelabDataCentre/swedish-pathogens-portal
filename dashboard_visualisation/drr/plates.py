@@ -195,12 +195,14 @@ def unresolved_rows(table: FeatureTable, plate_metadata: pl.DataFrame) -> int:
 
 
 def build_plate_map(table: FeatureTable, plate_metadata: pl.DataFrame) -> pl.DataFrame:
-    """Map each compound to the plate archives its wells were imaged on.
+    """Map each compound to the plate archives its treated wells were imaged on.
 
-    The ``cbkid`` is kept exactly as the feature table carries it, because the
-    compound table the page filters is keyed on the same raw id; normalising
-    it here would lose the compounds whose id normalisation rewrites. A row
-    that resolves to no deposited image maps to nothing.
+    Only treated wells are mapped: the compound table the manifest reads its
+    selection from holds treated compounds only, so a control's plates could
+    never be asked for. The ``cbkid`` is kept exactly as the feature table
+    carries it, because that table is keyed on the same raw id; normalising it
+    here would lose the compounds whose id normalisation rewrites. A row that
+    resolves to no deposited image maps to nothing.
 
     Args:
         table: The feature table as published, after the exclusion.
@@ -209,7 +211,7 @@ def build_plate_map(table: FeatureTable, plate_metadata: pl.DataFrame) -> pl.Dat
     Returns:
         Distinct ``PLATE_MAP_COLUMNS`` rows, sorted.
     """
-    keys = table.frame.select(
+    keys = table.frame.filter(pl.col("pert_type") == "trt").select(
         pl.col("cbkid").cast(pl.String),
         _plate_stem(_PLATE_COLUMN).alias("plate_stem"),
         pl.col(_WELL_COLUMN).cast(pl.String).alias("well_id"),
