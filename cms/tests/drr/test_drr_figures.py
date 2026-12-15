@@ -1,8 +1,8 @@
 """Tests for the channel map, the figure basis and its clip, and the PCA's fit and styling.
 
 FREYA-2923 and 2968 own the basis and the clip; FREYA-3200 the PCA's fit and styling,
-which FREYA-3205 gives a size key, a legend below the plot and a toolbar without
-selection tools.
+which FREYA-3205 gives a size key and a toolbar without selection tools, and
+FREYA-3240 a legend above a plot area with no title.
 Every fixture here carries a column in **each of the five** imaging channels. That
 is deliberate: the A549-ACE2 and Vero E6 screens name opposite stains with the same
 two tokens, so a fixture that omits a channel cannot tell an inverted map from a
@@ -830,11 +830,18 @@ class DrrPcaStylingTests(SimpleTestCase):
 
         self.assertEqual(sizes, {PCA_CONTROL_MARKER_SIZE})
 
-    def test_the_subtitle_says_larger_is_higher_and_gives_the_drawn_dose_range(self) -> None:
-        """The range is the drawn dosed wells': not the near-empty 100, not the control's 0.01."""
-        subtitle = self.pca["layout"]["title"]["subtitle"]["text"]
+    def test_the_size_note_says_larger_is_higher_and_gives_the_drawn_dose_range(self) -> None:
+        """The range is the drawn dosed wells': not the near-empty 100, not the control's 0.01.
 
-        self.assertEqual(subtitle, "Marker size shows dose: larger is higher, from 0.1 to 30 µM")
+        It travels in ``layout.meta`` for the page to print above the plot (FREYA-3240).
+        """
+        size_note = self.pca["layout"]["meta"]["size_note"]
+
+        self.assertEqual(size_note, "Marker size shows dose: larger is higher, from 0.1 to 30 µM.")
+
+    def test_the_plot_area_has_no_title_or_subtitle(self) -> None:
+        """The page's heading names the PCA and its caption sits above it (FREYA-3240)."""
+        self.assertNotIn("title", self.pca["layout"])
 
     def test_the_legend_keeps_its_title(self) -> None:
         """The legend still names what its entries are."""
@@ -890,12 +897,12 @@ class DrrPcaStylingTests(SimpleTestCase):
         """Box and lasso select select nothing here, so the figure's own layout drops them."""
         self.assertEqual(self.pca["layout"]["modebar"], {"remove": ["select2d", "lasso2d"]})
 
-    def test_the_legend_sits_at_the_foot_of_the_figure_and_plotly_sizes_its_room(self) -> None:
-        """Horizontal, anchored to the figure's bottom edge, with no bottom margin set.
+    def test_the_legend_sits_above_the_plot_and_plotly_sizes_its_room(self) -> None:
+        """Horizontal, anchored to the figure's top edge, its height capped (FREYA-3240).
 
         Plotly reserves exactly the room the legend needs at the reader's width
-        (FREYA-3078). A margin pinned for the longest legend on a phone left a
-        wide empty band under the shorter ones on a desktop.
+        (FREYA-3078), so the top margin is only the floor under it: with no title
+        in the plot area there is nothing else to make room for.
         """
         layout = self.pca["layout"]
         legend = layout["legend"]
@@ -904,9 +911,9 @@ class DrrPcaStylingTests(SimpleTestCase):
         self.assertEqual(legend["title"]["side"], "top")
         self.assertEqual((legend["xref"], legend["yref"]), ("container", "container"))
         self.assertEqual((legend["x"], legend["xanchor"]), (0, "left"))
-        self.assertEqual((legend["y"], legend["yanchor"]), (0, "bottom"))
+        self.assertEqual((legend["y"], legend["yanchor"]), (1, "top"))
         self.assertEqual(legend["maxheight"], 0.35)
-        self.assertEqual(layout["margin"], {"t": 100})
+        self.assertEqual(layout["margin"], {"t": 20})
 
 
 class DrrTwoDimensionalArraySerialisationTests(SimpleTestCase):

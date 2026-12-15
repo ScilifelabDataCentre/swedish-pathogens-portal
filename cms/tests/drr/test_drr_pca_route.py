@@ -244,7 +244,7 @@ class DrrPcaColouringTests(SimpleTestCase):
                 self.assertEqual(view["data"][-len(SIZE_KEY) :], key)
 
     def test_every_view_shares_the_fit_the_axes_and_the_layout(self) -> None:
-        """One fit: the same layout, axis shares and subtitle, and the same wells drawn.
+        """One fit: the same layout, axis shares and size note, and the same wells drawn.
 
         Only the legend's title differs: it names the colouring.
         """
@@ -880,6 +880,33 @@ class DrrPcaPickerTests(DrrPcaRouteTestCase):
         self.assertIn('<label for="drr-pca-colour"', body)
         self.assertInHTML('<option value="population" selected>Population</option>', body)
 
+    def test_the_picker_applies_as_it_changes_with_no_button(self) -> None:
+        """Like the radar's: on change, a later choice replacing one in flight (FREYA-3240)."""
+        body = self.page_body()
+        start = body.rindex("<form", 0, body.index('hx-target="#drr-pca"'))
+        form = body[start : body.index("</form>", start)]
+
+        self.assertIn('hx-trigger="change"', form)
+        self.assertIn('hx-sync="this:replace"', form)
+        self.assertNotIn("<button", form)
+        self.assertNotIn('type="submit"', form)
+        self.assertNotIn(">Show<", body)
+
+    def test_the_caption_sits_above_the_plot_on_the_page(self) -> None:
+        """The figure the page opens on reads its caption before its plot (FREYA-3240)."""
+        body = self.page_body()
+        figure = body.index('<figure id="drr-pca"')
+
+        positions = [
+            figure,
+            body.index("<figcaption", figure),
+            body.index(escape(CAPTIONS[PCA_DEFAULT_COLOURING]), figure),
+            body.index("</figcaption>", figure),
+            body.index('class="plotly-figure"', figure),
+            body.index("</figure>", figure),
+        ]
+        self.assertEqual(positions, sorted(positions))
+
     def test_the_pca_sits_after_the_content_and_before_the_table_and_the_radars(self) -> None:
         """Editorial prose, the PCA with its picker above it, the compound table, the radars."""
         body = self.page_body()
@@ -1254,6 +1281,45 @@ class DrrPcaOverlayRouteTests(DrrPcaOverlayRouteTestCase):
             escape(f"{CAPTIONS['moa']} {_PCA_OVERLAY_CAPTION.format(label='Remdesivir (CBK1)')}"),
             body,
         )
+
+    def test_the_colour_size_and_compound_text_sit_together_above_the_plot(self) -> None:
+        """One caption inside the swapped figure, before the plot (FREYA-3240).
+
+        The colouring, then the size note the figure carries in ``layout.meta``,
+        then the chosen compound: the text the plot's subtitle and the caption
+        below it used to split between them.
+        """
+        note = "Marker size shows dose: larger is higher, from 0.1 to 30 µM."
+        self.write_colouring(
+            "moa", {**_figure(VIEW_TRACES["moa"]), "layout": {"meta": {"size_note": note}}}
+        )
+
+        body = self.pca(colour="moa", cbkid="CBK1").content.decode()
+        caption = escape(
+            f"{CAPTIONS['moa']} {note} {_PCA_OVERLAY_CAPTION.format(label='Remdesivir (CBK1)')}"
+        )
+        figure = body.index('<figure id="drr-pca"')
+
+        self.assertEqual(body.count("<figcaption"), 1)
+        positions = [
+            figure,
+            body.index("<figcaption", figure),
+            body.index(caption, figure),
+            body.index("</figcaption>", figure),
+            body.index('class="plotly-figure"', figure),
+            body.index("</figure>", figure),
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_a_figure_without_a_size_note_keeps_the_colour_and_compound_text(self) -> None:
+        """A view precomputed before the note existed says what it can, with no gap."""
+        body = self.pca(colour="moa", cbkid="CBK1").content.decode()
+
+        self.assertIn(
+            escape(f"{CAPTIONS['moa']} {_PCA_OVERLAY_CAPTION.format(label='Remdesivir (CBK1)')}"),
+            body,
+        )
+        self.assertNotIn("Marker size shows dose", body)
 
     def test_the_alt_text_names_the_compound(self) -> None:
         """A screen reader hears what was drawn, and the colouring it was drawn over."""

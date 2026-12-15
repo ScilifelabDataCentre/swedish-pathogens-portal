@@ -136,15 +136,17 @@ PCA_NOT_ANNOTATED = "Not annotated"
 _PCA_MISSING_COLOUR = PCA_POPULATION_COLOURS[TREATMENT_POPULATION]
 _PCA_OTHER_MECHANISMS_COLOUR = "#a8a8a8"
 
-# The page draws the PCA at this height. The legend sits at the figure's foot,
-# where its 7 to 20 entries wrap with the width rather than squeezing the plot
-# to a sliver on a narrow screen, and Plotly reserves exactly the room it needs
-# at the reader's width (FREYA-3078): a bottom margin pinned for the longest
-# legend on a phone left a wide empty band under the shorter ones on a desktop.
-# The cost is that the plot is a little shorter in a view with a longer legend.
-# On a phone a long legend is capped to a share of the figure and scrolls.
+# The page draws the PCA at this height. The legend sits above the plot, as on
+# the portal's other plots (FREYA-3240), where its 7 to 20 entries wrap with the
+# width rather than squeezing the plot to a sliver on a narrow screen, and Plotly
+# reserves exactly the room it needs at the reader's width (FREYA-3078): a margin
+# pinned for the longest legend on a phone left a wide empty band beside the
+# shorter ones on a desktop. The plot area has no title, so the top margin is only
+# the floor under the legend. The cost is that the plot is a little shorter in a
+# view with a longer legend. On a phone a long legend is capped to a share of the
+# figure and scrolls.
 PCA_FIGURE_HEIGHT = 800
-_PCA_MARGIN_TOP = 100
+_PCA_MARGIN_TOP = 20
 _PCA_LEGEND_MAX_SHARE = 0.35
 
 # Each compound's morphology score as the compound table shows it, on Plotly's
@@ -680,15 +682,15 @@ def _size_key_traces(fit: _PcaFit) -> list[dict[str, Any]]:
 
 
 def _pca_legend(colouring: str) -> dict[str, Any]:
-    """Return a view's legend: titled by its colouring, at the figure's foot, sized by Plotly."""
+    """Return a view's legend: titled by its colouring, above the plot, sized by Plotly."""
     return {
         "title": {"text": PCA_LEGEND_TITLES[colouring], "side": "top"},
         "orientation": "h",
         "x": 0,
         "xanchor": "left",
         "xref": "container",
-        "y": 0,
-        "yanchor": "bottom",
+        "y": 1,
+        "yanchor": "top",
         "yref": "container",
         "maxheight": _PCA_LEGEND_MAX_SHARE,
     }
@@ -703,9 +705,11 @@ def _draw_pca(fit: _PcaFit, treated_traces: list[dict[str, Any]], colouring: str
     Populations are named by ``radar.population_label`` rather than by their raw
     ``pert_type`` token (FREYA-3009); an antiviral's wells leave their population
     at every dose. A treated or antiviral well's marker grows with its dose, the
-    controls keep one size, and the subtitle and the size key say so. The legend
-    is titled by the colouring (``PCA_LEGEND_TITLES``), and the toolbar offers no
-    selection tool.
+    controls keep one size, and the size key and the size note say so. The plot
+    area has no title (FREYA-3240): the page's heading names the PCA, and the
+    size note travels in ``layout.meta`` for the page to print above the plot
+    with the colouring's caption. The legend is titled by the colouring
+    (``PCA_LEGEND_TITLES``), and the toolbar offers no selection tool.
     """
     figure = go.Figure()
     for trace in treated_traces:
@@ -734,17 +738,17 @@ def _draw_pca(fit: _PcaFit, treated_traces: list[dict[str, Any]], colouring: str
     for trace in _size_key_traces(fit):
         figure.add_scatter(**trace)
 
-    title: dict[str, Any] = {"text": "PCA of well-level morphological profiles"}
     if fit.dosed.any():
         doses = fit.doses[fit.dosed]
-        title["subtitle"] = {
-            "text": (
-                f"Marker size shows dose: larger is higher, from {doses.min():g} "
-                f"to {doses.max():g} {DOSE_UNIT}"
-            )
-        }
+        figure.update_layout(
+            meta={
+                "size_note": (
+                    f"Marker size shows dose: larger is higher, from {doses.min():g} "
+                    f"to {doses.max():g} {DOSE_UNIT}."
+                )
+            }
+        )
     figure.update_layout(
-        title=title,
         xaxis_title=f"PC1 ({fit.explained[0] * 100:.1f}% of the fitted wells' variance)",
         yaxis_title=f"PC2 ({fit.explained[1] * 100:.1f}% of the fitted wells' variance)",
         legend=_pca_legend(colouring),
