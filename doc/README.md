@@ -37,6 +37,7 @@ Developer documentation and architecture decisions for the Swedish Pathogens Por
 | [0014](architecture/decisions/0014-dashboard-data-flow-strategy.md) | Dashboard data-flow strategy |
 | [0015](architecture/decisions/0015-implement-django-allauth-for-authentication.md) | Django Allauth implementation (Phase 1) |
 | [0016](architecture/decisions/0016-implement-django-allauth-mfa.md) | Django Allauth MFA implementation (Phase 2) |
+| [0017](architecture/decisions/0017-scrubbed-database-snapshots.md) | Scrubbed database snapshots for non-production instances |
 
 Guides explain *how*; [team decisions](developer-docs/decisions/) record agreed choices; [ADRs](architecture/decisions/) record architecture. Link instead of copying bodies.
 
