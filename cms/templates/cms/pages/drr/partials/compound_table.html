@@ -245,8 +245,13 @@ filter change. A plain GET of plates/ renders it inline.
                 </select>
             </label>
 
-            <div class="flex items-end sm:col-span-2">
-                <button type="submit" class="btn btn-primary btn-sm">Download filtered rows (CSV)</button>
+            {# The note describes what download_filtered_csv writes; the column names are TABLE_COLUMNS. #}
+            <div class="flex flex-col items-start justify-end gap-2 sm:col-span-2">
+                <button type="submit" class="btn btn-primary btn-sm" aria-describedby="drr-compound-table-download-note">Download filtered rows (CSV)</button>
+                <p id="drr-compound-table-download-note" class="my-0 text-sm text-pp-dark-grey">
+                    The file holds every compound that matches your current search and filters, not only the page shown, in the table's order:
+                    one row per compound, with the table's columns under short names such as <code>cbkid</code> for the compound id, and an empty cell where the table says "not reported".
+                </p>
             </div>
         </form>
 
