@@ -147,6 +147,12 @@ _PCA_OTHER_MECHANISMS_COLOUR = "#a8a8a8"
 # figure and scrolls.
 PCA_FIGURE_HEIGHT = 800
 _PCA_MARGIN_TOP = 20
+# Plotly's default 80 px sides left a 96 px plot in a phone's 256 px figure
+# (FREYA-3247). Plotly centres the x title on the plot area, and at that width
+# the title is as wide as the figure, so the sides must stay equal: the y axis
+# does not auto-grow its margin, while the x axis may grow the bottom one.
+_PCA_MARGIN_SIDE = 64
+_PCA_MARGIN_BOTTOM = 56
 _PCA_LEGEND_MAX_SHARE = 0.35
 
 # Each compound's morphology score as the compound table shows it, on Plotly's
@@ -154,10 +160,14 @@ _PCA_LEGEND_MAX_SHARE = 0.35
 PCA_MORPHOLOGY_TRACE = "Morphology score"
 _PCA_MORPHOLOGY_COLOURSCALE = "Cividis"
 # Where Plotly puts a colour bar, upright beside the plot: under the axis it
-# would need pixel arithmetic to stay out of the legend's way.
+# would need pixel arithmetic to stay out of the legend's way. Thin, unpadded
+# and in smaller text, it fits inside the side margin, which the x title needs
+# to match the left one on a phone (FREYA-3247).
 _PCA_COLOUR_BAR: dict[str, Any] = {
-    "title": {"text": PCA_MORPHOLOGY_TRACE, "side": "right"},
-    "thickness": 12,
+    "title": {"text": PCA_MORPHOLOGY_TRACE, "side": "right", "font": {"size": 12}},
+    "thickness": 8,
+    "xpad": 0,
+    "tickfont": {"size": 11},
 }
 
 # What each view's legend is titled by: what colours its treated wells.
@@ -751,8 +761,15 @@ def _draw_pca(fit: _PcaFit, treated_traces: list[dict[str, Any]], colouring: str
     figure.update_layout(
         xaxis_title=f"PC1 ({fit.explained[0] * 100:.1f}% of the fitted wells' variance)",
         yaxis_title=f"PC2 ({fit.explained[1] * 100:.1f}% of the fitted wells' variance)",
+        xaxis_automargin=True,
+        yaxis_automargin=False,
         legend=_pca_legend(colouring),
-        margin={"t": _PCA_MARGIN_TOP},
+        margin={
+            "t": _PCA_MARGIN_TOP,
+            "l": _PCA_MARGIN_SIDE,
+            "r": _PCA_MARGIN_SIDE,
+            "b": _PCA_MARGIN_BOTTOM,
+        },
         modebar={"remove": list(PCA_MODEBAR_REMOVED)},
         plot_bgcolor="white",
     )

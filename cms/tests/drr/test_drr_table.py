@@ -902,6 +902,28 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
             exported.filter(pl.col("cbkid") == "CBK001")["dipl_24h_pct"].to_list(), [10.0]
         )
 
+    def test_the_filtered_download_says_what_it_contains(self) -> None:
+        """The button has its own sentence, as the page's other downloads do (FREYA-3247).
+
+        It describes the file ``download_filtered_csv`` serves: every row the
+        selection keeps rather than one page of it, one compound per row, the
+        table's columns under their code names, and a blank where the table's
+        cell reads ``NOT_REPORTED``, quoted as the cell spells it.
+        """
+        self.write_table(page_table_with_dipl())
+
+        html = self.client.get(self.page.url).content.decode()
+        button = re.search(r"<button[^>]*>\s*Download filtered rows \(CSV\)", html).group(0)
+        note_id = re.search(r'aria-describedby="([^"]+)"', button).group(1)
+        note = re.search(rf'<p id="{note_id}"[^>]*>(.*?)</p>', html, re.DOTALL).group(1)
+        note = self.collapse_space(note)
+
+        self.assertIn("every compound that matches your current search and filters", note)
+        self.assertIn("not only the page shown", note)
+        self.assertIn("one row per compound", note)
+        self.assertIn(f"<code>{TABLE_COLUMNS[0]}</code> for the compound id", note)
+        self.assertIn(f'an empty cell where the table says "{NOT_REPORTED}"', note)
+
     def test_the_header_row_opts_out_of_upper_case_with_dose_third(self) -> None:
         """The DRR wrapper keeps the header's case, so µM never renders as a capital Mu."""
         self.write_table()

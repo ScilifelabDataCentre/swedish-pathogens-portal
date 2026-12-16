@@ -315,9 +315,27 @@ class DrrPcaColouringTests(SimpleTestCase):
         ]
         bar = scored["marker"]["colorbar"]
 
-        self.assertEqual(bar["title"], {"text": "Morphology score", "side": "right"})
+        self.assertEqual(
+            bar["title"], {"text": "Morphology score", "side": "right", "font": {"size": 12}}
+        )
         for placed_by_us in ("orientation", "x", "y", "xanchor", "yanchor", "yref", "lenmode"):
             self.assertNotIn(placed_by_us, bar)
+
+    def test_the_colour_bar_fits_the_pca_s_right_margin(self) -> None:
+        """Thin, unpadded, with smaller text, so a phone's figure keeps equal sides.
+
+        The x title is as wide as a 320 px screen's figure and fits only while
+        the side margins are equal (FREYA-3247); the default bar pushed the
+        right one from 64 to 92 px and clipped the title's start.
+        """
+        scored = {trace["name"]: trace for trace in self.views["morphology"]["data"]}[
+            "Morphology score"
+        ]
+        bar = scored["marker"]["colorbar"]
+
+        self.assertEqual(bar["thickness"], 8)
+        self.assertEqual(bar["xpad"], 0)
+        self.assertEqual(bar["tickfont"], {"size": 11})
 
     def test_marker_size_keeps_encoding_dose(self) -> None:
         """Each treated well keeps the size the default view gives it."""

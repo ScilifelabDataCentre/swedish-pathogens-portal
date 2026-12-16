@@ -175,6 +175,18 @@ class TestDrrPlateManifest(DrrDownloadRouteTestCase):
 
         self.assertIn("1 plate archive, about 228 GiB in total", html)
 
+    def test_one_compound_sits_on_its_archives(self) -> None:
+        """A single compound takes the singular verb, not "1 compound ... sit" (FREYA-3247)."""
+        html = self.collapse_space(self.htmx("search=CBK001").content.decode())
+
+        self.assertIn("The 1 compound in your selection sits on 2 plate archives", html)
+
+    def test_two_compounds_sit_on_their_archives(self) -> None:
+        """Two compounds keep the plural verb."""
+        html = self.collapse_space(self.htmx("morph_min=0.95").content.decode())
+
+        self.assertIn("The 2 compounds in your selection sit on 3 plate archives", html)
+
     def test_an_empty_selection_says_no_plates(self) -> None:
         """A filter no compound passes reaches no archive, and says so."""
         response = self.htmx("search=no-such-compound")
