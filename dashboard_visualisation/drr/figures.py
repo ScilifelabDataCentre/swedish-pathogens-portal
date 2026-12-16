@@ -147,6 +147,12 @@ _PCA_OTHER_MECHANISMS_COLOUR = "#a8a8a8"
 # figure and scrolls.
 PCA_FIGURE_HEIGHT = 800
 _PCA_MARGIN_TOP = 20
+# Plotly's default 80 px sides left a 96 px plot in a phone's 256 px figure
+# (FREYA-3247). Plotly centres the x title on the plot area, and at that width
+# the title is as wide as the figure, so the sides must stay equal: the y axis
+# does not auto-grow its margin, while the x axis may grow the bottom one.
+_PCA_MARGIN_SIDE = 64
+_PCA_MARGIN_BOTTOM = 56
 _PCA_LEGEND_MAX_SHARE = 0.35
 
 # Each compound's morphology score as the compound table shows it, on Plotly's
@@ -751,8 +757,15 @@ def _draw_pca(fit: _PcaFit, treated_traces: list[dict[str, Any]], colouring: str
     figure.update_layout(
         xaxis_title=f"PC1 ({fit.explained[0] * 100:.1f}% of the fitted wells' variance)",
         yaxis_title=f"PC2 ({fit.explained[1] * 100:.1f}% of the fitted wells' variance)",
+        xaxis_automargin=True,
+        yaxis_automargin=False,
         legend=_pca_legend(colouring),
-        margin={"t": _PCA_MARGIN_TOP},
+        margin={
+            "t": _PCA_MARGIN_TOP,
+            "l": _PCA_MARGIN_SIDE,
+            "r": _PCA_MARGIN_SIDE,
+            "b": _PCA_MARGIN_BOTTOM,
+        },
         modebar={"remove": list(PCA_MODEBAR_REMOVED)},
         plot_bgcolor="white",
     )

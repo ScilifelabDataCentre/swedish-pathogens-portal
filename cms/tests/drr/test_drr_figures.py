@@ -913,7 +913,21 @@ class DrrPcaStylingTests(SimpleTestCase):
         self.assertEqual((legend["x"], legend["xanchor"]), (0, "left"))
         self.assertEqual((legend["y"], legend["yanchor"]), (1, "top"))
         self.assertEqual(legend["maxheight"], 0.35)
-        self.assertEqual(layout["margin"], {"t": 20})
+        self.assertEqual(layout["margin"]["t"], 20)
+
+    def test_equal_side_margins_widen_the_plot_on_a_phone(self) -> None:
+        """64 px each side and 56 below, not Plotly's 80, which left 96 px of a 256 px figure.
+
+        Plotly centres the x title on the plot area, and at 320 px the title is
+        as wide as the figure, so it fits only while the side margins are
+        equal: the y axis keeps its pinned 64 px rather than auto-growing. The
+        x axis still grows the bottom margin if its title needs more (FREYA-3247).
+        """
+        layout = self.pca["layout"]
+
+        self.assertEqual(layout["margin"], {"t": 20, "l": 64, "r": 64, "b": 56})
+        self.assertTrue(layout["xaxis"]["automargin"])
+        self.assertFalse(layout["yaxis"]["automargin"])
 
 
 class DrrTwoDimensionalArraySerialisationTests(SimpleTestCase):
