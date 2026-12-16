@@ -160,10 +160,14 @@ _PCA_LEGEND_MAX_SHARE = 0.35
 PCA_MORPHOLOGY_TRACE = "Morphology score"
 _PCA_MORPHOLOGY_COLOURSCALE = "Cividis"
 # Where Plotly puts a colour bar, upright beside the plot: under the axis it
-# would need pixel arithmetic to stay out of the legend's way.
+# would need pixel arithmetic to stay out of the legend's way. Thin, unpadded
+# and in smaller text, it fits inside the side margin, which the x title needs
+# to match the left one on a phone (FREYA-3247).
 _PCA_COLOUR_BAR: dict[str, Any] = {
-    "title": {"text": PCA_MORPHOLOGY_TRACE, "side": "right"},
-    "thickness": 12,
+    "title": {"text": PCA_MORPHOLOGY_TRACE, "side": "right", "font": {"size": 12}},
+    "thickness": 8,
+    "xpad": 0,
+    "tickfont": {"size": 11},
 }
 
 # What each view's legend is titled by: what colours its treated wells.
