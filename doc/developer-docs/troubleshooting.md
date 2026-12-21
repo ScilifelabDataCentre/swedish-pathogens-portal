@@ -22,7 +22,7 @@ Common developer issues when working on the Swedish Pathogens Portal.
 | Stale DB after migration changes | `docker compose down -v` then `docker compose up` and `migrate` |
 | Code changes not visible | Rebuild if Dockerfile changed; otherwise volume mount should pick up edits |
 | `web` exits on migrate error | Read container logs; fix migration conflict before retry |
-| `createsuperuser` fails on fresh DB | Run `migrate` first — [Docker deployment](docker-deployment.md#first-time-setup) |
+| `create_verified_super_user` fails on fresh DB | Run `migrate` first — [Docker deployment](docker-deployment.md#first-time-setup) |
 
 See [Docker deployment](docker-deployment.md).
 

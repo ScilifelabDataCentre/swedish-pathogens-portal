@@ -31,28 +31,18 @@ Use the same `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_DB` as in `.env
 ```bash
 uv sync
 uv run python manage.py migrate
-uv run python manage.py createsuperuser
+uv run python manage.py create_verified_super_user
 uv run python manage.py runserver
 ```
 
-After running `createsuperuser`, you'll need to mark the superuser's email as verified before you can login.
-
-```bash
-# update `<username>` below with your superuser's username
-uv run python manage.py shell -c "
-from django.contrib.auth import get_user_model
-from allauth.account.models import EmailAddress
-u = get_user_model().objects.get(username='<username>')
-EmailAddress.objects.update_or_create(user=u, email=u.email, defaults={'verified': True, 'primary': True})
-"
-```
+`create_verified_super_user` works like Django's `createsuperuser`, but also marks the superuser's email as verified, which is required before you can log in.
 
 | URL | Purpose |
 |-----|---------|
 | http://127.0.0.1:8000 | Public site |
 | http://127.0.0.1:8000/wagtail/ | Wagtail admin |
 
-Run `migrate` before `createsuperuser` on a fresh database.
+Run `migrate` before `create_verified_super_user` on a fresh database.
 
 ---
 
