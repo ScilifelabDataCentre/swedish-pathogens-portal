@@ -52,20 +52,10 @@ Apply migrations **before** creating a superuser (a fresh DB has no auth tables 
 
 ```bash
 docker compose exec web python manage.py migrate
-docker compose exec web python manage.py createsuperuser
+docker compose exec web python manage.py create_verified_super_user
 ```
 
-After running `createsuperuser`, you'll need to mark the superuser's email as verified before you can login. Alternatively you can run docker with [Mailpit](#optional-mailpit-local-email) to verify the email.
-
-```bash
-# update `<username>` below with your superuser's username
-docker compose exec web python manage.py shell -c "
-from django.contrib.auth import get_user_model
-from allauth.account.models import EmailAddress
-u = get_user_model().objects.get(username='<username>')
-EmailAddress.objects.update_or_create(user=u, email=u.email, defaults={'verified': True, 'primary': True})
-"
-```
+`create_verified_super_user` works like Django's `createsuperuser`, but also marks the superuser's email as verified, which is required before you can log in. Alternatively, run `createsuperuser` and verify the email through [Mailpit](#optional-mailpit-local-email).
 
 After pulling model changes, run `migrate` again. If you add or change models yourself, create migrations then apply them:
 
@@ -90,6 +80,14 @@ Prefix app commands with `docker compose exec web`:
 | Add dependency | `docker compose exec web uv add <package>` |
 | Add dev dependency | `docker compose exec web uv add --group dev <package>` |
 | Tests | `docker compose exec web python manage.py test --settings core.settings.test` |
+
+---
+
+## Sync data from a deployed instance
+
+You can get a **scrubbed** snapshot of a deployed instance's database (and optionally media files) into your local (e.g. docker compose) stack. All users, sessions and other personal data is removed during the process. The sync script, and how to use it, is in our private [`argocd-freya` repository](https://github.com/ScilifelabDataCentre/argocd-freya/tree/main/swedish-pathogens-portal/data-sync).
+
+Background reading: [ADR 0017 — scrubbed database snapshots](../architecture/decisions/0017-scrubbed-database-snapshots.md).
 
 ---
 

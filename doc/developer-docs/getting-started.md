@@ -195,7 +195,7 @@ Do not commit real production SMTP credentials. Prefer the comments in `.env.exa
 2. `SECRET_KEY` is set and non-empty.
 3. **Docker:** `POSTGRES_HOST=db`; run `docker compose up` (not only `db` if you need the app).
 4. **uv:** `DATABASE_URL` uses `localhost` (or your host); Postgres is running and reachable.
-5. After pulling model changes: run migrations (see your path’s guide) **before** `createsuperuser`.
+5. After pulling model changes: run migrations (see your path’s guide) **before** `create_verified_super_user`.
 
 ---
 

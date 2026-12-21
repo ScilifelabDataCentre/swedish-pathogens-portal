@@ -12,6 +12,7 @@ Setup, conventions, and how-tos for developing the **Swedish Pathogens Portal**.
 |-------|-----|
 | Environment (`.env`, prerequisites, email) | [getting-started.md](getting-started.md) |
 | Docker deployment | [docker-deployment.md](docker-deployment.md) |
+| Sync data from a deployed instance | [docker-deployment.md](docker-deployment.md#sync-data-from-a-deployed-instance) |
 | Local deployment (uv) | [local-deployment.md](local-deployment.md) |
 | Repo layout | [repository-tour.md](repository-tour.md) |
 | Add a page type | [add-a-page-type.md](how-to-guides/add-a-page-type.md) |

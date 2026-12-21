@@ -41,7 +41,7 @@ First admin user (after the stack is up):
 
 ```bash
 docker compose exec web python manage.py migrate
-docker compose exec web python manage.py createsuperuser
+docker compose exec web python manage.py create_verified_super_user
 ```
 
 More detail (uv, email/Mailpit, migrations, tests): [developer documentation](doc/developer-docs/README.md).
