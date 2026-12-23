@@ -71,6 +71,7 @@ from dashboard_visualisation.drr.figures import (
     combine_pca_overlay,
 )
 from dashboard_visualisation.drr.loader import FeatureTable
+from dashboard_visualisation.drr.publication import COMPOUND_BASES
 from dashboard_visualisation.utils import plot_html_from_json
 
 # One well per entry: ``(pert_type, cbkid, dose in µM, nuclei)``. Compounds 11 to 21
@@ -469,6 +470,11 @@ class DrrPcaPrecomputeTests(TestCase):
         self.media = self.base / "media"
         self.out_dir = self.media / "drr" / PRECOMPUTE_SLUG
         self.pca_dir = self.out_dir / "figures" / "pca"
+        # These runs pass no name lookup, which the screen's compound basis needs;
+        # the cut is test_drr_precompute's DrrPublicationCutPrecomputeTests.
+        basis = patch.dict(COMPOUND_BASES, {PRECOMPUTE_SLUG: None})
+        basis.start()
+        self.addCleanup(basis.stop)
 
     def _run(self, *, with_table: bool = True) -> None:
         """Run precompute on the fixture, with or without Table S8."""

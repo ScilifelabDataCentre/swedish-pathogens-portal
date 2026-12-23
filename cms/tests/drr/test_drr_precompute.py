@@ -32,6 +32,7 @@ from dashboard_visualisation.drr.figures import (
 )
 from dashboard_visualisation.drr.loader import load_feature_table
 from dashboard_visualisation.drr.plates import EXCLUDED_PLATES
+from dashboard_visualisation.drr.publication import COMPOUND_BASES, PUBLISHED_DATA_BASIS
 from dashboard_visualisation.drr.radar import POPULATION_LABELS
 
 # The registered screen: its channel-to-stain map is what the run resolves, and
@@ -195,6 +196,11 @@ class DrrPrecomputeTests(TestCase):
         self.plate_metadata_path.write_text(PLATE_METADATA_TSV, encoding="utf-8")
         self.media = self.base / "media"
         self.out_dir = self.media / "drr" / SLUG
+        # Most of these runs leave out Table S8 or the name lookup, which the
+        # screen's compound basis needs; the cut has its own class below.
+        basis = patch.dict(COMPOUND_BASES, {SLUG: None})
+        basis.start()
+        self.addCleanup(basis.stop)
 
     def _write_names(self, names: list[str] | None = None) -> Path:
         """Write the name lookup as a compressed Arrow file, as upstream ships it."""
@@ -1424,3 +1430,243 @@ class DrrPrecomputeTests(TestCase):
             self._run(table_s8=str(self._write_table_s8(morphology="n/a")))
 
         self.assertFalse(self.out_dir.exists())
+
+
+# One more treated compound for the publication cut: CBK5 is unscored, as CBK3 is,
+# but in the authors' input, as nirmatrelvir is. Its well sits on P2 beside CBK3's.
+PUBLISHED_UNSCORED_ROW = "6;P2;B04;10;trt;B1;10;CBK5;1180;1.3;2.3;3.5;0.25;0.65;2.2;4.4;0.66\n"
+PUBLISHED_UNSCORED_IMAGE = (
+    "covid-repurpose/P2_SSS-val_2023.ome.zarr.zip\tP2_SSS-val_2023\tB04\tCBK5\n"
+)
+
+
+def write_publication_inputs(base: Path) -> dict[str, str]:
+    """Write the cut's fixture under ``base``: the inputs with CBK5, S8 and the name lookup.
+
+    Table S8 scores CBK1 (``compoundA``) at its measured 10 µM; the name lookup
+    adds CBK5, unscored. CBK3 is in neither, so the screen's basis removes it.
+
+    Returns:
+        The ``drr_precompute`` options naming each file.
+    """
+    paths = {
+        "input": base / "features.csv",
+        "metadata": base / "metadata.tsv",
+        "plate_metadata": base / "plates.tsv",
+        "compound_names": base / "names.feather",
+        "table_s8": base / "s8.xlsx",
+    }
+    paths["input"].write_text(FEATURE_CSV + PUBLISHED_UNSCORED_ROW, encoding="utf-8")
+    paths["metadata"].write_text(METADATA_TSV, encoding="utf-8")
+    paths["plate_metadata"].write_text(
+        PLATE_METADATA_TSV + PUBLISHED_UNSCORED_IMAGE, encoding="utf-8"
+    )
+    pl.DataFrame(
+        {
+            "cbkid": [*NAME_LOOKUP_ROWS["cbkid"], "CBK5"],
+            "pert_iname": [*NAME_LOOKUP_ROWS["pert_iname"], "nirmatrelvir"],
+            "pert_type": [*NAME_LOOKUP_ROWS["pert_type"], "trt"],
+        }
+    ).write_ipc(paths["compound_names"], compression="zstd")
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(
+        [
+            "Compound_name",
+            "Concentration (uM)",
+            "morphology_score",
+            "Cell count (%)",
+            "Infection rate (%)",
+        ]
+    )
+    sheet.append(["compoundA", "10", 0.8, 100, 20])
+    workbook.save(paths["table_s8"])
+    return {key: str(path) for key, path in paths.items()}
+
+
+class DrrPublicationCutPrecomputeTests(TestCase):
+    """The screen's compound basis on a run (C-Q34): CBK1 scored, CBK5 in the input, CBK3 cut."""
+
+    def setUp(self) -> None:
+        """Write the cut's fixture and an isolated media root."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        self.inputs = write_publication_inputs(base)
+        self.input_path = Path(self.inputs["input"])
+        self.metadata_path = Path(self.inputs["metadata"])
+        self.plate_metadata_path = Path(self.inputs["plate_metadata"])
+        self.media = base / "media"
+        self.out_dir = self.media / "drr" / SLUG
+
+    def _run(self, **extra: object) -> None:
+        """Run precompute on the registered screen; an option given as ``None`` is left out."""
+        options = {**self.inputs, **extra}
+        with override_settings(MEDIA_ROOT=str(self.media)):
+            call_command(
+                "drr_precompute",
+                slug=SLUG,
+                title="Test DRR",
+                **{key: value for key, value in options.items() if value is not None},
+            )
+
+    def _summary(self) -> dict:
+        """Return the last run's summary.json."""
+        return json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+    def _artefact_bytes(self) -> dict[str, bytes]:
+        """Return every artefact the run wrote, keyed by its path under the dataset."""
+        return {
+            str(path.relative_to(self.out_dir)): path.read_bytes()
+            for path in sorted(self.out_dir.rglob("*"))
+            if path.is_file()
+        }
+
+    def _digests(self) -> tuple[str, str, str]:
+        """Return the feature, inputs and render-cache digests of the last run."""
+        source = self._summary()["source"]
+        return (
+            source["sha256"],
+            source["inputs_sha256"],
+            DrrDatasetData.get_data(SLUG).source_file_hash,
+        )
+
+    def test_an_out_of_set_compound_reaches_no_artefact(self) -> None:
+        """CBK3 is in no download, index, table, plate map, radar or overlay, nor any file."""
+        self._run()
+
+        for name in ("features.parquet", "compounds.parquet", "table.parquet", "plates.parquet"):
+            with self.subTest(artefact=name):
+                ids = pl.read_parquet(self.out_dir / name)["cbkid"].to_list()
+                self.assertNotIn("CBK3", ids)
+                self.assertIn("CBK5", ids)
+        for name, content in self._artefact_bytes().items():
+            self.assertNotIn(b"CBK3", content, name)
+
+    def test_an_unscored_compound_from_the_input_keeps_every_surface(self) -> None:
+        """CBK5 keeps its table row, unscored, its radar and its overlay."""
+        self._run()
+
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+        self.assertEqual(table["cbkid"].to_list(), ["CBK1", "CBK5"])
+        self.assertIsNone(table.row(1, named=True)["morphology_score"])
+        index = pl.read_parquet(self.out_dir / "compounds.parquet").filter(
+            pl.col("cbkid") == "CBK5"
+        )
+        radar_key, pca_key = index.row(0, named=True)["radar_key"], index["pca_key"][0]
+        self.assertTrue((self.out_dir / "figures" / "radar" / f"{radar_key}.json").is_file())
+        self.assertTrue(
+            (self.out_dir / "figures" / "pca" / "compound" / f"{pca_key}.json").is_file()
+        )
+
+    def test_the_cut_removes_the_treated_wells_only(self) -> None:
+        """CBK3's two wells go; the controls and the kept compounds' wells stay."""
+        self._run()
+        summary = self._summary()
+
+        self.assertEqual(summary["n_profiles"], 5)
+        self.assertEqual(summary["n_compounds"], 3)
+        self.assertEqual(summary["n_plates"], 2)
+        self.assertEqual(summary["pert_type_counts"], {"negcon": 1, "non-inf": 1, "trt": 3})
+        self.assertEqual(pl.read_csv(self.out_dir / "features.csv").height, 5)
+
+    def test_the_pca_is_refitted_on_the_kept_profiles(self) -> None:
+        """The fit counts five wells, not the seven the input holds."""
+        self._run()
+
+        self.assertEqual(self._summary()["feature_sets"]["figures"]["pca_fit"]["n_wells_fitted"], 5)
+
+    def test_summary_counts_the_compound_basis(self) -> None:
+        """One compound over two wells, counted under the basis's name and never named."""
+        self._run()
+        summary = self._summary()
+
+        self.assertEqual(
+            summary["compound_basis"],
+            {"basis": PUBLISHED_DATA_BASIS, "n_compounds_excluded": 1, "n_rows_excluded": 2},
+        )
+        self.assertNotIn("compound-basis", json.dumps(summary))
+
+    def test_the_console_report_gives_the_counts(self) -> None:
+        """The run says what the basis removed."""
+        out = StringIO()
+        self._run(stdout=out)
+
+        self.assertIn(
+            f"compound basis: {PUBLISHED_DATA_BASIS}; 1 compound(s) excluded (2 rows)",
+            out.getvalue(),
+        )
+
+    def test_a_missing_input_of_the_rule_fails_before_anything_is_written(self) -> None:
+        """Without S8 or the authors' input the rule cannot run, so nothing is published."""
+        for flag in ("table_s8", "compound_names"):
+            with (
+                self.subTest(missing=flag),
+                self.assertRaisesMessage(CommandError, f"--{flag.replace('_', '-')}"),
+            ):
+                self._run(**{flag: None})
+            self.assertFalse(self.out_dir.exists(), flag)
+            self.assertIsNone(DrrDatasetData.get_data(SLUG), flag)
+
+    def test_a_missing_input_leaves_a_previous_generation_intact(self) -> None:
+        """A re-run that forgot a flag cannot republish the cut compounds."""
+        self._run()
+        before = self._artefact_bytes()
+
+        with self.assertRaisesMessage(CommandError, "--compound-names"):
+            self._run(compound_names=None)
+
+        self.assertEqual(self._artefact_bytes(), before)
+
+    def test_an_unregistered_compound_basis_writes_nothing(self) -> None:
+        """A screen with a channel map and a plate basis but no compound basis fails first."""
+        with (
+            patch.dict(CHANNEL_MAPS, {"other-screen": channel_map(SLUG)}),
+            patch.dict(EXCLUDED_PLATES, {"other-screen": ()}),
+            self.assertRaisesMessage(CommandError, "No compound basis is registered"),
+            override_settings(MEDIA_ROOT=str(self.media)),
+        ):
+            call_command(
+                "drr_precompute",
+                slug="other-screen",
+                input=str(self.input_path),
+                metadata=str(self.metadata_path),
+                plate_metadata=str(self.plate_metadata_path),
+            )
+
+        self.assertFalse((self.media / "drr" / "other-screen").exists())
+        self.assertIsNone(DrrDatasetData.get_data("other-screen"))
+
+    def test_both_digests_move_when_the_basis_changes(self) -> None:
+        """The same files under no rule are another data set; the feature digest holds."""
+        self._run()
+        feature_sha, inputs_sha, source_hash = self._digests()
+
+        with patch.dict(COMPOUND_BASES, {SLUG: None}):
+            self._run()
+        second_feature_sha, second_inputs_sha, second_source_hash = self._digests()
+
+        self.assertEqual(second_feature_sha, feature_sha)
+        self.assertNotEqual(second_inputs_sha, inputs_sha)
+        self.assertNotEqual(second_source_hash, source_hash)
+
+    def test_an_unchanged_basis_reproduces_both_digests(self) -> None:
+        """Same files, same basis: all three digests come out identical."""
+        self._run()
+        first = self._digests()
+
+        self._run()
+
+        self.assertEqual(self._digests(), first)
+
+    def test_the_infection_reference_radar_is_unchanged(self) -> None:
+        """It contrasts two control populations, so the cut leaves it byte for byte."""
+        with patch.dict(COMPOUND_BASES, {SLUG: None}):
+            self._run()
+        uncut = DrrDatasetData.get_data(SLUG).data
+
+        self._run()
+        cut = DrrDatasetData.get_data(SLUG).data
+
+        self.assertEqual(cut["radar_infected"], uncut["radar_infected"])
+        self.assertNotEqual(cut["radar_compound"], uncut["radar_compound"])

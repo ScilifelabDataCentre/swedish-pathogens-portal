@@ -22,8 +22,8 @@ where S9 repeats a (name, dose) pair, and "not reported" where it has none.
 Rows are the published table's treated compounds, read from ``pert_type`` rather
 than from the shape of the id: a prefixless id can be a treatment and a
 CBCS-shaped id can hold only controls. Compounds outside Table S8 keep their row
-and show "not reported" — never a zero — because the validation screen only
-carried the primary screen's hits forward.
+and show "not reported" — never a zero. Which unscored compounds a page publishes
+at all is the screen's compound basis (``publication.py``).
 
 The workbook itself is never copied into media; precompute writes the derived
 ``table.parquet`` and the page reads that. One selection function serves both the

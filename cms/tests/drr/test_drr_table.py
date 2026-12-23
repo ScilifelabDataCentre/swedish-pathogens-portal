@@ -745,6 +745,17 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         self.assertIn("because the study didn't publish a cut-off for this cell line", page)
         self.assertNotIn("Vero E6", page)
 
+    def test_not_reported_names_the_two_unscored_antiviral_references(self) -> None:
+        """After the publication cut, the unscored rows are two antivirals, not primary picks."""
+        self.write_table(page_table_with_dipl())
+
+        page = self.collapse_space(self.client.get(self.page.url).content.decode())
+
+        self.assertIn(
+            "The study tested two antiviral reference compounds without scoring them.", page
+        )
+        self.assertNotIn("primary screen", page)
+
     def test_the_dipl_filter_has_its_own_controls_in_the_form(self) -> None:
         """A minimum and a maximum, swapping the table, and two DIPL sort options."""
         self.write_table(page_table_with_dipl())

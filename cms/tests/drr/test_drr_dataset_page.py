@@ -6,6 +6,7 @@ from datetime import date, datetime
 from html import unescape
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import polars as pl
 from django.core.cache import cache
@@ -25,8 +26,15 @@ from cms.pages.topics import TopicPage
 from cms.pages.topics_index import TopicsIndexPage
 from cms.snippets.dashboard_data import DashboardData
 from cms.snippets.drr_dataset_data import DrrDatasetData
-from cms.tests.drr.test_drr_precompute import FEATURE_CSV, METADATA_TSV, PLATE_METADATA_TSV
+from cms.tests.drr.test_drr_precompute import (
+    FEATURE_CSV,
+    METADATA_TSV,
+    PLATE_METADATA_TSV,
+    write_publication_inputs,
+)
 from cms.tests.utils import create_test_image, use_temp_media_root
+from dashboard_visualisation.drr.figures import PCA_DEFAULT_COLOURING
+from dashboard_visualisation.drr.publication import COMPOUND_BASES
 
 # A representative, fully-populated summary payload. Counts use comma-grouped
 # values so the ``intcomma`` render path is asserted unambiguously (Plotly div
@@ -1179,7 +1187,12 @@ class TestDrrDatasetSliceAcceptance(DrrDatasetPageTestCase):
         # The registered screen: the fixture is this screen's data in miniature,
         # and precompute resolves its channel map by slug (FREYA-2923).
         slug = "sars-cov2-a549-ace2-validation"
-        with override_settings(MEDIA_ROOT=str(media)):
+        # No name lookup or Table S8 here, so the screen's compound basis is off;
+        # TestDrrPublicationCut runs the page with it on.
+        with (
+            override_settings(MEDIA_ROOT=str(media)),
+            patch.dict(COMPOUND_BASES, {slug: None}),
+        ):
             call_command(
                 "drr_precompute",
                 slug=slug,
@@ -1226,3 +1239,62 @@ class TestDrrDatasetSliceAcceptance(DrrDatasetPageTestCase):
         self.assertIn("compound_reconciliation", row.summary)
         self.assertNotContains(response, "Compound metadata reconciliation")
         self.assertNotContains(response, "Unannotated compound IDs")
+
+
+class TestDrrPublicationCut(DrrDatasetPageTestCase):
+    """A compound the screen's basis removes is on no surface of the page (C-Q34).
+
+    The fixture is ``test_drr_precompute``'s cut: CBK1 scored, CBK5 unscored but in
+    the authors' input, CBK3 in neither.
+    """
+
+    slug = "sars-cov2-a549-ace2-validation"
+
+    def setUp(self) -> None:
+        """Precompute the cut into an isolated media root and publish its page."""
+        super().setUp()
+        cache.clear()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        inputs = write_publication_inputs(base)
+        self.enterContext(override_settings(MEDIA_ROOT=str(base / "media")))
+        call_command("drr_precompute", slug=self.slug, title="Cut DRR", **inputs)
+
+        self.page = DrrDatasetPage(
+            title="Cut DRR",
+            slug=self.slug,
+            description="The publication cut, end to end.",
+            image=create_test_image(title="DRR Cut", file_name="drr-cut.jpg"),
+            data_status="active",
+            cell_line="A549-ACE2",
+        )
+        self.index.add_child(instance=self.page)
+        self.page.save_revision().publish()
+
+    def _get(self, route: str, cbkid: str) -> int:
+        """Return the status of one of the page's routes for one compound."""
+        query = {"cbkid": cbkid}
+        if route == "pca/":
+            query["colour"] = PCA_DEFAULT_COLOURING
+        return self.client.get(f"{self.page.url}{route}", query).status_code
+
+    def test_a_removed_compound_404s_on_every_per_compound_route(self) -> None:
+        """download/compound/, figure/ and pca/ have nothing for CBK3."""
+        for route in ("download/compound/", "figure/", "pca/"):
+            with self.subTest(route=route):
+                self.assertEqual(self._get(route, "CBK3"), 404)
+
+    def test_a_kept_unscored_compound_is_served_on_every_per_compound_route(self) -> None:
+        """CBK5, from the authors' input, answers where CBK3 does not."""
+        for route in ("download/compound/", "figure/", "pca/"):
+            with self.subTest(route=route):
+                self.assertEqual(self._get(route, "CBK5"), 200)
+
+    def test_no_picker_offers_a_removed_compound(self) -> None:
+        """The page names CBK3 nowhere, while its pickers offer CBK5."""
+        response = self.client.get(self.page.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "CBK3")
+        self.assertContains(response, 'value="CBK5"')

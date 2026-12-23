@@ -48,6 +48,15 @@ from .plates import (
     plate_manifest,
     unresolved_rows,
 )
+from .publication import (
+    COMPOUND_BASES,
+    PUBLISHED_DATA_BASIS,
+    compound_basis,
+    compound_basis_report,
+    compound_basis_token,
+    exclude_compounds,
+    unpublished_compounds,
+)
 from .radar import (
     POPULATION_LABELS,
     POPULATION_LEGEND_TITLE,
@@ -77,6 +86,7 @@ from .table import (
 
 __all__ = [
     "ARCHIVE_GIB",
+    "COMPOUND_BASES",
     "DIPL_COLUMN",
     "EXCLUDED_PLATES",
     "FIGURE_CLIP_BOUND",
@@ -89,6 +99,7 @@ __all__ = [
     "PLATE_MAP_COLUMNS",
     "POPULATION_LABELS",
     "POPULATION_LEGEND_TITLE",
+    "PUBLISHED_DATA_BASIS",
     "SNIPPET_FIGURE_BYTE_CEILING",
     "SORT_OPTIONS",
     "TABLE_HEADERS",
@@ -110,7 +121,11 @@ __all__ = [
     "clip_figure_values",
     "clip_report",
     "combine_pca_overlay",
+    "compound_basis",
+    "compound_basis_report",
+    "compound_basis_token",
     "compound_label",
+    "exclude_compounds",
     "exclude_plates",
     "excluded_plates",
     "figure_basis_token",
@@ -138,5 +153,6 @@ __all__ = [
     "table_rows",
     "tested_doses",
     "treated_ids",
+    "unpublished_compounds",
     "unresolved_rows",
 ]

@@ -35,7 +35,11 @@ from dashboard_visualisation.drr import (
     build_summary,
     channel_map,
     combine_pca_overlay,
+    compound_basis,
+    compound_basis_report,
+    compound_basis_token,
     compound_label,
+    exclude_compounds,
     exclude_plates,
     excluded_plates,
     figure_basis_token,
@@ -54,6 +58,7 @@ from dashboard_visualisation.drr import (
     require_populations,
     tested_doses,
     treated_ids,
+    unpublished_compounds,
     unresolved_rows,
 )
 from dashboard_visualisation.utils.uploads import calculate_file_hash
@@ -181,6 +186,34 @@ class Command(BaseCommand):
             table, n_rows_excluded = exclude_plates(table, plate_stems)
         except ValueError as error:
             raise CommandError(str(error)) from error
+        # Which compounds the page publishes belongs to the screen too (C-Q34). It
+        # is applied right after the plate exclusion, so every artefact below is
+        # derived from the published compounds only, and the PCA is fitted on
+        # them. The rule needs both of its inputs: a run that forgot one would
+        # republish the compounds it removes, so it stops here instead.
+        try:
+            basis = compound_basis(slug)
+        except ValueError as error:
+            raise CommandError(str(error)) from error
+        unpublished: list[str] = []
+        if basis is not None:
+            missing = [
+                flag
+                for flag, path in (("--table-s8", s8_path), ("--compound-names", names_path))
+                if path is None
+            ]
+            if missing:
+                raise CommandError(
+                    f"The compound basis '{basis}' of '{slug}' needs {' and '.join(missing)}: "
+                    "without it the run would publish the compounds the basis removes."
+                )
+            try:
+                unpublished = unpublished_compounds(
+                    table, build_compound_index(table, metadata, names), s8, names
+                )
+            except ValueError as error:
+                raise CommandError(str(error)) from error
+        table, n_compound_rows_excluded = exclude_compounds(table, unpublished)
         n_unresolved = unresolved_rows(table, plate_metadata)
         plate_map = build_plate_map(table, plate_metadata)
         figure_columns = figure_feature_columns(table.feature_columns, channels)
@@ -286,9 +319,9 @@ class Command(BaseCommand):
         s8_hash = self._hash_file(s8_path) if s8_path else None
         s9_hash = self._hash_file(s9_path) if s9_path else None
         # Fixed order — feature table, metadata, plate metadata, name lookup, Table S8,
-        # Table S9, plate-basis token — so the digest depends on the inputs and not on the order
-        # the optional ones were passed in. The plate basis counts as an input: it
-        # decides which rows are published, though no file records it. Two digests
+        # Table S9, plate-basis token, compound-basis token — so the digest depends on the
+        # inputs and not on the order the optional ones were passed in. Both bases count as
+        # inputs: they decide which rows are published, though no file records them. Two digests
         # come out of it, and they answer different questions: the inputs-only one
         # says whether the *data* moved, and the one with the figure-basis token
         # appended says whether anything a rendered figure depends on moved.
@@ -306,6 +339,7 @@ class Command(BaseCommand):
         if s9_hash:
             input_hashes.append(s9_hash)
         input_hashes.append(plate_basis_token(plate_stems))
+        input_hashes.append(compound_basis_token(basis, unpublished))
         inputs_hash = self._combine_hashes(input_hashes)
         source_hash = self._combine_hashes([*input_hashes, figure_basis_token(figure_columns)])
         generated_at = timezone.now()
@@ -325,6 +359,9 @@ class Command(BaseCommand):
             n_rows_excluded=n_rows_excluded,
             n_unresolved_rows=n_unresolved,
             source_filename=plate_metadata_path.name,
+        )
+        summary["compound_basis"] = compound_basis_report(
+            basis=basis, unpublished=unpublished, n_rows_excluded=n_compound_rows_excluded
         )
         # The manifest's links are built from this stored root, never from a
         # template or the accession; without one the page withholds the panel.
@@ -365,6 +402,9 @@ class Command(BaseCommand):
             plates=summary["n_plates"],
             plates_excluded=list(plate_stems),
             rows_excluded=n_rows_excluded,
+            compound_basis=basis,
+            compounds_excluded=len(unpublished),
+            compound_rows_excluded=n_compound_rows_excluded,
             unresolved_rows=n_unresolved,
             download_features=summary["n_features"],
             figure_features=len(figure_columns),
@@ -386,6 +426,8 @@ class Command(BaseCommand):
             f"  plates: {summary['n_plates']} published, {len(plate_stems)} excluded "
             f"({', '.join(plate_stems) or 'none'}; {n_rows_excluded} rows), "
             f"{n_unresolved} published row(s) with no deposited image\n"
+            f"  compound basis: {basis or 'none'}; {len(unpublished)} compound(s) excluded "
+            f"({n_compound_rows_excluded} rows)\n"
             f"  plate map: {plate_map.height} (compound, archive) row(s); bia root "
             f"{bia_root or 'not given, manifest withheld'}\n"
             f"  cbkid join: {reconciliation['n_annotated']} annotated "
