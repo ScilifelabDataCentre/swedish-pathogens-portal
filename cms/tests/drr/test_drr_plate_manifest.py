@@ -16,7 +16,7 @@ import polars as pl
 
 from cms.snippets.drr_dataset_data import DrrDatasetData
 from cms.tests.drr.test_drr_downloads import DrrDownloadRouteTestCase
-from cms.tests.drr.test_drr_table import page_table
+from cms.tests.drr.test_drr_table import page_doses, page_table
 
 BIA_ROOT = "https://ftp.example.org/biostudies/fire/S-BIAD/580/S-BIAD2580"
 N_PLATES = 5
@@ -186,6 +186,54 @@ class TestDrrPlateManifest(DrrDownloadRouteTestCase):
         html = self.collapse_space(self.htmx("morph_min=0.95").content.decode())
 
         self.assertIn("The 2 compounds in your selection sit on 3 plate archives", html)
+
+    def test_both_row_views_give_the_same_plates_and_compound_count(self) -> None:
+        """Every dose of a compound sits on that compound's plates: count compounds, not rows."""
+        page_doses().write_parquet(self.artefacts / "doses.parquet")
+
+        for query in ("search=CBK001", ""):
+            with self.subTest(query=query):
+                best = self.htmx(query)
+                every = self.htmx("doses=all&" + query)
+
+                self.assertEqual(self.links(every), self.links(best))
+                count = re.search(
+                    r"The (\d+) compounds? in your selection",
+                    self.collapse_space(every.content.decode()),
+                ).group(1)
+                self.assertIn(f"The {count} compound", self.collapse_space(best.content.decode()))
+        self.assertIn(
+            "The 1 compound in your selection sits on 2 plate archives",
+            self.collapse_space(self.htmx("doses=all&search=CBK001").content.decode()),
+        )
+        self.assertIn(
+            "The 30 compounds in your selection sit on",
+            self.collapse_space(self.htmx("doses=all").content.decode()),
+        )
+
+    def test_every_dose_follows_its_own_selection_and_counts_its_compounds(self) -> None:
+        """morph_max=0.2 keeps 5 compounds' best doses, but 13 dose rows over 8 compounds."""
+        page_doses().write_parquet(self.artefacts / "doses.parquet")
+        query = "doses=all&morph_max=0.2"
+        exported = pl.read_csv(self.download("download/filtered/csv/?" + query).content)
+        archives = sorted(
+            set(
+                self.plate_map.filter(pl.col("cbkid").is_in(exported["cbkid"].to_list()))[
+                    "archive_path"
+                ]
+            )
+        )
+
+        response = self.htmx(query)
+        html = self.collapse_space(response.content.decode())
+
+        self.assertEqual((exported.height, exported["cbkid"].n_unique()), (13, 8))
+        self.assertIn("The 8 compounds in your selection sit on", html)
+        self.assertEqual(self.links(response), [f"{BIA_ROOT}/Files/{path}" for path in archives])
+        self.assertIn(
+            "The 5 compounds in your selection sit on",
+            self.collapse_space(self.htmx("morph_max=0.2").content.decode()),
+        )
 
     def test_an_empty_selection_says_no_plates(self) -> None:
         """A filter no compound passes reaches no archive, and says so."""

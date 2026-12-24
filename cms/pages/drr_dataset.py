@@ -28,6 +28,7 @@ from dashboard_visualisation.drr import (
     PCA_DEFAULT_COLOURING,
     PCA_FIGURE_HEIGHT,
     POPULATION_LABELS,
+    ROW_VIEWS,
     SORT_OPTIONS,
     TABLE_HEADERS,
     artefact_dir,
@@ -186,6 +187,8 @@ _PCA_OVERLAY_ALT_TEXT = "{alt_text}, with the wells and dose line of {label} dra
 # templates key their htmx targets on, and the page sizes offered. 629 rows is
 # small enough to read whole on each request.
 _TABLE_ARTEFACT = "table.parquet"
+# Every tested dose, one row each (every-dose); without it the row switch is hidden.
+_DOSES_ARTEFACT = "doses.parquet"
 _TABLE_ID = "drr-compounds"
 _TABLE_PER_PAGE = (25, 50, 100)
 # The plate manifest (FREYA-2582): which compound sits on which plate archive.
@@ -364,6 +367,13 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             frame = frame.with_columns(pl.lit(None, dtype=pl.Float64).alias(DIPL_COLUMN))
         return frame
 
+    def _dose_table(self) -> pl.DataFrame | None:
+        """Read the precomputed dose rows, or ``None`` when this generation has none."""
+        artefact = self._artefact_dir() / _DOSES_ARTEFACT
+        if not artefact.is_file():
+            return None
+        return pl.read_parquet(artefact)
+
     def _compound_table_context(self, request: HttpRequest | None) -> dict[str, Any] | None:
         """Build the table's context: the shared table dict plus its controls' state.
 
@@ -382,10 +392,11 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
         if frame is None:
             return None
         params = request.GET if request else {}
+        doses = self._dose_table()
         page_url = self.url or ""
         table = get_table_context(
             request,
-            table_rows(select_rows(frame, params)),
+            table_rows(select_rows(frame, params, doses)),
             TABLE_HEADERS,
             "",
             page_url + self.reverse_subpage("compound_table"),
@@ -397,6 +408,7 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
             "t": table,
             "filters": filter_state(params),
             "sort_options": SORT_OPTIONS,
+            "row_views": ROW_VIEWS if doses is not None else [],
             "hit_threshold": HIT_THRESHOLD,
             "n_rows": frame.height,
             "download_url": page_url + self.reverse_subpage("download_filtered_csv"),
@@ -442,7 +454,8 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
         if frame is None:
             raise Http404("No compound table has been precomputed for this dataset")
         response = HttpResponse(
-            select_rows(frame, request.GET).write_csv(), content_type="text/csv"
+            select_rows(frame, request.GET, self._dose_table()).write_csv(),
+            content_type="text/csv",
         )
         response["Content-Disposition"] = 'attachment; filename="compounds-filtered.csv"'
         return response
@@ -483,8 +496,9 @@ class DrrDatasetPage(RoutablePageMixin, DashboardPage):
         frame = self._compound_table()
         if not bia_root or plate_map is None or frame is None:
             raise Http404("No plate manifest has been precomputed for this dataset")
+        selected = select_rows(frame, request.GET, self._dose_table())
         manifest = {
-            **plate_manifest(plate_map, select_rows(frame, request.GET)["cbkid"], bia_root),
+            **plate_manifest(plate_map, selected["cbkid"], bia_root),
             "n_plates_deposited": plate_map["plate_stem"].n_unique(),
         }
         if getattr(request, "htmx", False):

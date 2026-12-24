@@ -1,7 +1,9 @@
 {% comment %}
 The compound table (FREYA-3011): one row per treated compound, carrying the two
 A549-ACE2 summary scores Table S8 publishes and Table S9's 24 h DIPL at the same
-dose (FREYA-2540).
+dose (FREYA-2540). When precompute wrote doses.parquet, a row switch at the head of
+the controls offers every tested dose instead (every-dose); it travels in the query
+string like every other control, and is hidden for a generation without that file.
 
 The body is the portal's shared data_table_content.html partial, so this wrapper
 recreates the three ids that partial and its htmx controls key on — the controls
@@ -27,9 +29,13 @@ filter change. A plain GET of plates/ renders it inline.
 
         <div id="drr-compound-table-intro" class="mt-3 text-sm text-pp-dark-grey">
             <p class="my-0">
-                Each row is one compound tested in this screen. Compounds were tested at several
-                doses, and each row shows the dose with the best morphology score, along with the
-                infection rate, cell count and 24 h DIPL at that dose.
+                Compounds were tested at several doses. By default,
+                each row is one compound tested in this screen, shown at the dose with the best
+                morphology score, along with the infection rate, cell count and 24 h DIPL at that dose.
+                {% if compound_table.row_views %}
+                    With "Every tested dose" chosen, each row is one compound at one dose, with the
+                    scores measured at that dose.
+                {% endif %}
             </p>
             <ul class="mt-2 list-disc space-y-1 pl-5">
                 <li>
@@ -37,8 +43,8 @@ filter change. A plain GET of plates/ renders it inline.
                     killed the cells rather than protected them.
                 </li>
                 <li>
-                    "Not reported" means the study didn't score that compound, not that it scored
-                    zero. The study tested two antiviral reference compounds without scoring them.
+                    "Not reported" means the study didn't score that compound or dose, not that it
+                    scored zero. The study tested two antiviral reference compounds without scoring them.
                     For 24 h DIPL it means phospholipidosis wasn't measured at the row's dose.
                 </li>
                 <li>
@@ -46,7 +52,7 @@ filter change. A plain GET of plates/ renders it inline.
                     cell line.
                 </li>
                 <li>
-                    "Hits only" shows compounds with a morphology score above
+                    "Hits only" shows the rows with a morphology score above
                     {{ compound_table.hit_threshold }}, the cut-off the study uses. There is no
                     preset filter for the infection rate, because the study didn't publish a cut-off
                     for this cell line. For DIPL, set a range using the study's bands, described in
@@ -145,6 +151,24 @@ filter change. A plain GET of plates/ renders it inline.
               class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {# The form's default button is disabled, so Enter in a field never starts a download. #}
             <button type="submit" disabled hidden aria-hidden="true" tabindex="-1"></button>
+
+            {% if compound_table.row_views %}
+                <fieldset class="form-control sm:col-span-2 lg:col-span-4">
+                    <legend class="label-text text-xs">Rows</legend>
+                    <div class="flex flex-wrap gap-x-6 gap-y-1">
+                        {% for value, label in compound_table.row_views %}
+                            <label class="label cursor-pointer justify-start gap-2">
+                                <input type="radio" name="doses" value="{{ value }}" class="radio radio-sm" {% if value == filters.doses %}checked{% endif %}
+                                       hx-get="{{ t.table_url }}" hx-trigger="change"
+                                       hx-target="#data-table-{{ t.table_id }}-content"
+                                       hx-include="#data-table-{{ t.table_id }}-controls"
+                                       hx-indicator="#data-table-{{ t.table_id }}-loading">
+                                <span class="label-text text-sm">{{ label }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+            {% endif %}
 
             <label class="form-control">
                 <span class="label-text text-xs">Search</span>
@@ -250,7 +274,7 @@ filter change. A plain GET of plates/ renders it inline.
                 <button type="submit" class="btn btn-primary btn-sm" aria-describedby="drr-compound-table-download-note">Download filtered rows (CSV)</button>
                 <p id="drr-compound-table-download-note" class="my-0 text-sm text-pp-dark-grey">
                     The file holds every compound that matches your current search and filters, not only the page shown, in the table's order:
-                    one row per compound, with the table's columns under short names such as <code>cbkid</code> for the compound id, and an empty cell where the table says "not reported".
+                    one row per compound, or per compound and dose, with the table's columns under short names such as <code>cbkid</code> for the compound id, and an empty cell where the table says "not reported".
                 </p>
             </div>
         </form>

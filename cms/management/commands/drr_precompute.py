@@ -30,6 +30,7 @@ from dashboard_visualisation.drr import (
     artefact_key,
     build_compound_index,
     build_compound_table,
+    build_dose_table,
     build_figure_bundle,
     build_plate_map,
     build_summary,
@@ -236,10 +237,15 @@ class Command(BaseCommand):
         # the published table, read from pert_type rather than from the id's
         # shape, so it is built after the plate exclusion — as are the doses its
         # scores join on (FREYA-2540).
+        # Beside it, the same compounds at every measured dose (every-dose), by the same join.
+        treated, measured = treated_ids(table.frame), tested_doses(table.frame)
         compound_table, table_report = (
-            build_compound_table(
-                compound_index, treated_ids(table.frame), s8, tested_doses(table.frame), s9
-            )
+            build_compound_table(compound_index, treated, s8, measured, s9)
+            if s8 is not None
+            else (None, None)
+        )
+        dose_table, dose_report = (
+            build_dose_table(compound_index, treated, s8, measured, s9)
             if s8 is not None
             else (None, None)
         )
@@ -299,11 +305,11 @@ class Command(BaseCommand):
         compound_index.write_parquet(output_dir / "compounds.parquet")
         # Without the workbook the page must show no table, so a table left by an
         # earlier run with it goes too: it would describe another generation.
-        table_artefact = output_dir / "table.parquet"
-        if compound_table is not None:
-            compound_table.write_parquet(table_artefact)
-        else:
-            table_artefact.unlink(missing_ok=True)
+        for artefact, frame in (("table.parquet", compound_table), ("doses.parquet", dose_table)):
+            if frame is not None:
+                frame.write_parquet(output_dir / artefact)
+            else:
+                (output_dir / artefact).unlink(missing_ok=True)
 
         table.frame.write_csv(output_dir / "features.csv")
         table.frame.write_parquet(output_dir / "features.parquet")
@@ -379,6 +385,7 @@ class Command(BaseCommand):
                 "sha256": s8_hash,
                 **table_report,
                 "table_s9": {"filename": s9_path.name, "sha256": s9_hash} if s9_path else None,
+                "doses": dose_report,
             }
         (output_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
@@ -469,6 +476,9 @@ class Command(BaseCommand):
                 f"{table_report['name_but_not_dose'] or 'none'}\n"
                 f"  dipl: {table_report['n_dipl']} rows"
                 + (f" from {s9_path.name}" if s9_path else " (no Table S9)")
+                + f"\n  dose rows: {dose_report['n_rows']} over {dose_report['n_compounds']} "
+                f"compounds, {dose_report['n_scored']} scored, {dose_report['n_dipl']} with "
+                f"DIPL; repeated S8 pairs {dose_report['repeated_pairs'] or 'none'}"
             )
         self.stdout.write(self.style.SUCCESS(report))
         if n_unresolved:

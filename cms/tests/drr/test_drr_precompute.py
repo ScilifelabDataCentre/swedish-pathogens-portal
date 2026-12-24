@@ -1416,6 +1416,55 @@ class DrrPrecomputeTests(TestCase):
             with_table["source"]["inputs_sha256"], without["source"]["inputs_sha256"]
         )
 
+    def _write_two_dose_input(self) -> None:
+        """Measure CBK1's second well at 0.3 µM, a dose Table S8 scores at 0.1."""
+        self.input_path.write_text(
+            FEATURE_CSV.replace("1;P1;A02;10;trt;B1;10;CBK1", "1;P1;A02;10;trt;B1;0.3;CBK1"),
+            encoding="utf-8",
+        )
+
+    def test_table_s8_writes_one_dose_row_per_measured_dose(self) -> None:
+        """CBK1 at 0.3 and 10 µM, CBK3 at 10 µM unscored; table.parquet keeps one row each."""
+        self._write_two_dose_input()
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+
+        doses = pl.read_parquet(self.out_dir / "doses.parquet")
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+
+        self.assertEqual(
+            doses.select("cbkid", "dose_um", "morphology_score", "dipl_24h_pct").rows(),
+            [("CBK1", 0.3, 0.1, None), ("CBK1", 10.0, 0.8, 12.5), ("CBK3", 10.0, None, None)],
+        )
+        self.assertEqual(table["cbkid"].to_list(), ["CBK1", "CBK3"])
+        self.assertEqual(table.row(0, named=True), doses.row(1, named=True))
+
+    def test_summary_counts_the_dose_rows(self) -> None:
+        """The table block gains the dose rows' counts and the repeated S8 pairs."""
+        self._write_two_dose_input()
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual(
+            block["doses"],
+            {
+                "n_rows": 3,
+                "n_compounds": 2,
+                "n_scored": 2,
+                "n_dipl": 1,
+                "repeated_pairs": {},
+            },
+        )
+        self.assertEqual((block["n_rows"], block["n_scored"]), (2, 1))
+
+    def test_without_table_s8_no_dose_rows_are_written_and_stale_ones_go(self) -> None:
+        """A run without the workbook leaves no doses.parquet from an earlier generation."""
+        self._run(table_s8=str(self._write_table_s8()))
+        self.assertTrue((self.out_dir / "doses.parquet").is_file())
+
+        self._run()
+
+        self.assertFalse((self.out_dir / "doses.parquet").exists())
+
     def test_the_workbook_is_never_copied_into_media(self) -> None:
         """Only the derived table lands under media; the xlsx stays where it was."""
         self._run(table_s8=str(self._write_table_s8()))

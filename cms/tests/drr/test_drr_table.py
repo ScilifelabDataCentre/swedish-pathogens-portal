@@ -1,6 +1,7 @@
 """Tests for the DRR compound table from the paper's Tables S8 and S9.
 
-FREYA-3011, FREYA-3206, and FREYA-2540's name-and-dose join and DIPL column.
+FREYA-3011, FREYA-3206, FREYA-2540's name-and-dose join and DIPL column, and
+every-dose's row switch over ``doses.parquet``.
 """
 
 from __future__ import annotations
@@ -18,9 +19,12 @@ from dashboard_visualisation.drr.compounds import compound_label
 from dashboard_visualisation.drr.table import (
     HIT_THRESHOLD,
     NOT_REPORTED,
+    SORT_OPTIONS,
     TABLE_COLUMNS,
     TABLE_HEADERS,
     build_compound_table,
+    build_dose_table,
+    filter_state,
     load_table_s8,
     load_table_s9,
     reduce_to_compounds,
@@ -503,25 +507,188 @@ class BuildCompoundTableTests(TableS8Case):
         )
 
 
+class BuildDoseTableTests(TableS8Case):
+    """Every measured dose gets a row, scored by name and dose as the compound table is."""
+
+    def setUp(self) -> None:
+        """Aspirin at three doses, one S8 left unscored; toremifene's 3 µM pair repeated.
+
+        CBK1 aspirin is measured at 0.3, 0.833333 and 10 µM, and S8 scores the first
+        two. CBK4 toremifene is measured at 0.833333 and 3.333333 µM, and S8 prints
+        its 3 µM pair twice with different values, as it does crizotinib-(S)'s. CBK6
+        is outside S8, as nirmatrelvir is. Table S9 repeats aspirin's 0.3 µM pair.
+        """
+        super().setUp()
+        self.s8 = load_table_s8(
+            write_s8(
+                self.base / "s8.xlsx",
+                [
+                    ("aspirin", "0.3", 0.2, 104, 90),
+                    ("aspirin", "1", 0.8, 100, 20),
+                    ("toremifene", "1", 0.4, 99, 60),
+                    ("toremifene", "3", 0.6, 70, 30),
+                    ("toremifene", "3", 0.9, 50, 10),
+                ],
+            )
+        )
+        self.s9 = load_table_s9(
+            write_s9(
+                self.base / "s9.xlsx",
+                [
+                    ("aspirin", "0.3", "4"),
+                    ("aspirin", "0.3", "7"),
+                    ("aspirin", "0.833333333", "15"),
+                    ("toremifene", "3.333333", "22"),
+                ],
+            )
+        )
+        self.index = compound_index(
+            [
+                {"cbkid": "CBK1", "kind": "compound", "pert_iname": "aspirin"},
+                {"cbkid": "CBK4", "kind": "compound", "pert_iname": "toremifene"},
+                {"cbkid": "CBK6", "kind": "compound", "name": "unscreened"},
+            ]
+        )
+        self.treated = ["CBK1", "CBK4", "CBK6"]
+        self.doses = tested(
+            [
+                ("CBK1", 0.3),
+                ("CBK1", 0.833333),
+                ("CBK1", 10.0),
+                ("CBK4", 0.833333),
+                ("CBK4", 3.333333),
+                ("CBK6", 1.0),
+                ("CBK6", 10.0),
+            ]
+        )
+        self.table, self.report = build_dose_table(
+            self.index, self.treated, self.s8, self.doses, self.s9
+        )
+
+    def _row(self, cbkid: str, dose: float) -> dict:
+        rows = self.table.filter((pl.col("cbkid") == cbkid) & (pl.col("dose_um") == dose))
+        self.assertEqual(rows.height, 1, f"{cbkid} at {dose}")
+        return rows.row(0, named=True)
+
+    def test_each_measured_dose_is_one_row_in_the_tables_columns(self) -> None:
+        """Seven measured pairs, seven rows, sorted by compound then dose."""
+        self.assertEqual(self.table.columns, TABLE_COLUMNS)
+        self.assertEqual(
+            list(zip(self.table["cbkid"], self.table["dose_um"], strict=True)),
+            [
+                ("CBK1", 0.3),
+                ("CBK1", 0.833333),
+                ("CBK1", 10.0),
+                ("CBK4", 0.833333),
+                ("CBK4", 3.333333),
+                ("CBK6", 1.0),
+                ("CBK6", 10.0),
+            ],
+        )
+
+    def test_a_dose_s8_did_not_score_keeps_its_dose_and_reads_not_reported(self) -> None:
+        """Aspirin's 10 µM is measured but unscored: its scores are null, its dose shown."""
+        row = self._row("CBK1", 10.0)
+
+        self.assertIsNone(row["morphology_score"])
+        self.assertIsNone(row["infection_rate_pct"])
+        self.assertIsNone(row["cell_count_pct"])
+        self.assertEqual(
+            table_rows(self.table.filter(pl.col("cbkid") == "CBK1"))[2][5:8], [NOT_REPORTED] * 3
+        )
+
+    def test_each_dose_carries_its_own_s8_readouts(self) -> None:
+        """Scores, infection rate and cell count all come from the row's own dose."""
+        row = self._row("CBK1", 0.3)
+
+        self.assertEqual(
+            (row["morphology_score"], row["infection_rate_pct"], row["cell_count_pct"]),
+            (0.2, 90.0, 104.0),
+        )
+
+    def test_a_repeated_pair_takes_the_row_with_the_highest_morphology_score(self) -> None:
+        """Toremifene's 3 µM pair repeats: one row, and its readouts are the 0.9 row's."""
+        row = self._row("CBK4", 3.333333)
+
+        self.assertEqual(
+            (row["morphology_score"], row["infection_rate_pct"], row["cell_count_pct"]),
+            (0.9, 10.0, 50.0),
+        )
+
+    def test_the_best_rows_equal_the_compound_tables(self) -> None:
+        """Each compound's best-morphology dose row is exactly its compound-table row."""
+        compounds, _ = build_compound_table(self.index, self.treated, self.s8, self.doses, self.s9)
+        best = (
+            self.table.filter(pl.col("morphology_score").is_not_null())
+            .sort(["cbkid", "morphology_score", "dose_um"], descending=[False, True, False])
+            .group_by("cbkid", maintain_order=True)
+            .first()
+        )
+
+        self.assertEqual(
+            best.to_dicts(),
+            compounds.filter(pl.col("morphology_score").is_not_null()).to_dicts(),
+        )
+
+    def test_dipl_is_taken_at_each_rows_dose_the_higher_where_s9_repeats(self) -> None:
+        """S9's 0.3 µM pair repeats as 4 and 7; a dose S9 lacks reads null."""
+        self.assertEqual(self._row("CBK1", 0.3)["dipl_24h_pct"], 7.0)
+        self.assertEqual(self._row("CBK1", 0.833333)["dipl_24h_pct"], 15.0)
+        self.assertIsNone(self._row("CBK1", 10.0)["dipl_24h_pct"])
+        self.assertEqual(self._row("CBK4", 3.333333)["dipl_24h_pct"], 22.0)
+        self.assertIsNone(self._row("CBK4", 0.833333)["dipl_24h_pct"])
+
+    def test_a_compound_unscored_at_every_dose_has_one_row_per_measured_dose(self) -> None:
+        """CBK6 is outside S8 and keeps both its doses, every score null."""
+        rows = self.table.filter(pl.col("cbkid") == "CBK6")
+
+        self.assertEqual(rows["dose_um"].to_list(), [1.0, 10.0])
+        self.assertEqual(rows["morphology_score"].null_count(), 2)
+        self.assertEqual(rows["name"].to_list(), ["unscreened", "unscreened"])
+
+    def test_a_compound_with_no_measured_dose_keeps_one_row(self) -> None:
+        """Every treated compound of the default view appears in this one too."""
+        table, report = build_dose_table(
+            self.index, self.treated, self.s8, tested([("CBK1", 0.3)]), self.s9
+        )
+
+        self.assertEqual(table["cbkid"].to_list(), ["CBK1", "CBK4", "CBK6"])
+        self.assertIsNone(table.filter(pl.col("cbkid") == "CBK6")["dose_um"][0])
+        self.assertEqual(report["n_compounds"], 3)
+
+    def test_the_report_counts_rows_and_names_the_repeated_pairs(self) -> None:
+        """Rows, compounds, scored and DIPL rows; each repeating name with its dose count."""
+        self.assertEqual(
+            {key: self.report[key] for key in ("n_rows", "n_compounds", "n_scored", "n_dipl")},
+            {"n_rows": 7, "n_compounds": 3, "n_scored": 4, "n_dipl": 3},
+        )
+        self.assertEqual(self.report["repeated_pairs"], {"toremifene": 1})
+
+
+def four_compounds() -> pl.DataFrame:
+    """Build a four-row compound table with one unscored compound."""
+    return pl.DataFrame(
+        {
+            "cbkid": ["CBK1", "CBK2", "CBK3", "CBK4"],
+            "name": ["alpha", "beta", "gamma", "delta"],
+            "broad_moa": ["kinase inhibitor", None, "kinase inhibitor", None],
+            "broad_target": [None, None, None, None],
+            "morphology_score": [0.9, 0.5, 0.2, None],
+            "infection_rate_pct": [20.0, 50.0, 90.0, None],
+            "cell_count_pct": [100.0, 95.0, 30.0, None],
+            "dose_um": [1.0, 3.0, 10.0, None],
+            "dipl_24h_pct": [5.0, 25.0, 150.0, None],
+        },
+        schema_overrides={"broad_moa": pl.String, "broad_target": pl.String},
+    )
+
+
 class SelectRowsTests(SimpleTestCase):
     """One selection serves the view and the export."""
 
     def setUp(self) -> None:
         """Build a four-row table with one unscored compound."""
-        self.frame = pl.DataFrame(
-            {
-                "cbkid": ["CBK1", "CBK2", "CBK3", "CBK4"],
-                "name": ["alpha", "beta", "gamma", "delta"],
-                "broad_moa": ["kinase inhibitor", None, "kinase inhibitor", None],
-                "broad_target": [None, None, None, None],
-                "morphology_score": [0.9, 0.5, 0.2, None],
-                "infection_rate_pct": [20.0, 50.0, 90.0, None],
-                "cell_count_pct": [100.0, 95.0, 30.0, None],
-                "dose_um": [1.0, 3.0, 10.0, None],
-                "dipl_24h_pct": [5.0, 25.0, 150.0, None],
-            },
-            schema_overrides={"broad_moa": pl.String, "broad_target": pl.String},
-        )
+        self.frame = four_compounds()
 
     def _cbkids(self, params: dict) -> list[str]:
         return select_rows(self.frame, params)["cbkid"].to_list()
@@ -564,6 +731,120 @@ class SelectRowsTests(SimpleTestCase):
         """Highest or lowest first, the unmeasured row sorts last."""
         self.assertEqual(self._cbkids({"sort": "-dipl_24h_pct"}), ["CBK3", "CBK2", "CBK1", "CBK4"])
         self.assertEqual(self._cbkids({"sort": "dipl_24h_pct"}), ["CBK1", "CBK2", "CBK3", "CBK4"])
+
+
+class SelectDoseRowsTests(SimpleTestCase):
+    """The row switch picks the frame; every control then applies to each dose row."""
+
+    def setUp(self) -> None:
+        """Build the four compounds and their doses: CBK1 at three, CBK2 at two, CBK4 unscored."""
+        self.frame = four_compounds()
+        self.doses = pl.DataFrame(
+            {
+                "cbkid": ["CBK1", "CBK1", "CBK1", "CBK2", "CBK2", "CBK3", "CBK4"],
+                "name": ["alpha"] * 3 + ["beta"] * 2 + ["gamma", "delta"],
+                "broad_moa": ["kinase inhibitor"] * 3 + [None, None, "kinase inhibitor", None],
+                "broad_target": [None] * 7,
+                "morphology_score": [0.6, 0.9, 0.2, 0.5, 0.6, 0.2, None],
+                "infection_rate_pct": [40.0, 20.0, 95.0, 50.0, 45.0, 90.0, None],
+                "cell_count_pct": [100.0, 100.0, 60.0, 95.0, 90.0, 30.0, None],
+                "dose_um": [0.3, 1.0, 10.0, 3.0, 10.0, 10.0, 10.0],
+                "dipl_24h_pct": [2.0, 5.0, 40.0, 25.0, 30.0, 150.0, None],
+            },
+            schema_overrides={"broad_moa": pl.String, "broad_target": pl.String},
+        )
+
+    def _pairs(self, params: dict, doses: pl.DataFrame | None = None) -> list[tuple]:
+        selected = select_rows(self.frame, params, self.doses if doses is None else doses)
+        return list(zip(selected["cbkid"], selected["dose_um"], strict=True))
+
+    def test_the_default_view_is_the_compound_table_unchanged(self) -> None:
+        """With the dose frame at hand but not chosen, the selection is today's."""
+        for params in ({}, {"doses": "best"}, {"doses": "nonsense"}, {"sort": "compound"}):
+            with self.subTest(params=params):
+                self.assertTrue(
+                    select_rows(self.frame, params, self.doses).equals(
+                        select_rows(self.frame, params)
+                    )
+                )
+
+    def test_every_dose_selects_the_dose_rows(self) -> None:
+        """doses=all reads the dose frame: seven rows, best score first."""
+        self.assertEqual(
+            self._pairs({"doses": "all"}),
+            [
+                ("CBK1", 1.0),
+                ("CBK1", 0.3),
+                ("CBK2", 10.0),
+                ("CBK2", 3.0),
+                ("CBK1", 10.0),
+                ("CBK3", 10.0),
+                ("CBK4", 10.0),
+            ],
+        )
+
+    def test_without_a_dose_frame_every_dose_falls_back_to_the_default(self) -> None:
+        """A generation without doses.parquet answers doses=all with the compound rows."""
+        self.assertTrue(
+            select_rows(self.frame, {"doses": "all"}, None).equals(select_rows(self.frame, {}))
+        )
+
+    def test_hits_only_keeps_each_dose_above_the_threshold(self) -> None:
+        """Hits are dose rows above 0.5, so a compound may show some doses and not others."""
+        self.assertEqual(
+            sorted(self._pairs({"doses": "all", "hits": "1"})),
+            [("CBK1", 0.3), ("CBK1", 1.0), ("CBK2", 10.0)],
+        )
+
+    def test_search_and_ranges_apply_to_each_dose_row(self) -> None:
+        """A range keeps the doses inside it; a search matches each dose row's cells."""
+        self.assertEqual(
+            sorted(self._pairs({"doses": "all", "inf_max": "45"})),
+            [("CBK1", 0.3), ("CBK1", 1.0), ("CBK2", 10.0)],
+        )
+        self.assertEqual(
+            sorted(self._pairs({"doses": "all", "search": "beta", "dipl_min": "26"})),
+            [("CBK2", 10.0)],
+        )
+
+    def test_compound_then_dose_lists_each_compounds_doses_lowest_first(self) -> None:
+        """The new sort groups a compound's rows, lowest dose first."""
+        self.assertIn(("compound", "Compound, then dose"), SORT_OPTIONS)
+        self.assertEqual(
+            self._pairs({"doses": "all", "sort": "compound"}),
+            [
+                ("CBK1", 0.3),
+                ("CBK1", 1.0),
+                ("CBK1", 10.0),
+                ("CBK2", 3.0),
+                ("CBK2", 10.0),
+                ("CBK3", 10.0),
+                ("CBK4", 10.0),
+            ],
+        )
+
+    def test_ties_break_on_compound_id_then_dose(self) -> None:
+        """Equal scores list by compound id, then by dose, whatever the input order."""
+        tied = self.doses.with_columns(pl.lit(0.7).alias("morphology_score")).reverse()
+
+        self.assertEqual(
+            self._pairs({"doses": "all"}, tied),
+            [
+                ("CBK1", 0.3),
+                ("CBK1", 1.0),
+                ("CBK1", 10.0),
+                ("CBK2", 3.0),
+                ("CBK2", 10.0),
+                ("CBK3", 10.0),
+                ("CBK4", 10.0),
+            ],
+        )
+
+    def test_filter_state_carries_the_switch(self) -> None:
+        """The form re-renders the view chosen; anything else is the default."""
+        self.assertEqual(filter_state({"doses": "all"})["doses"], "all")
+        self.assertEqual(filter_state({})["doses"], "best")
+        self.assertEqual(filter_state({"doses": "nonsense"})["doses"], "best")
 
 
 NUMERIC_COLUMNS = [
@@ -705,6 +986,24 @@ def page_table_with_dipl(n_rows: int = 30) -> pl.DataFrame:
     )
 
 
+def page_doses(n_rows: int = 30) -> pl.DataFrame:
+    """Build the dose rows of ``page_table_with_dipl``: each compound at 0.3 and 1 µM.
+
+    1 µM carries the compound row's own scores, so it is the best dose; 0.3 µM
+    scores 0.1 less. The unscored compound is unscored at both doses.
+    """
+    best = (
+        page_table_with_dipl(n_rows)
+        .select(TABLE_COLUMNS)
+        .with_columns(pl.lit(1.0).alias("dose_um"))
+    )
+    low = best.with_columns(
+        pl.lit(0.3).alias("dose_um"),
+        (pl.col("morphology_score") - 0.1).alias("morphology_score"),
+    )
+    return pl.concat([low, best]).sort(["cbkid", "dose_um"])
+
+
 class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
     """The table on the page, its htmx route and its filtered export."""
 
@@ -713,6 +1012,126 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
         frame = page_table() if frame is None else frame
         frame.write_parquet(self.artefacts / "table.parquet")
         return frame
+
+    def write_doses(self) -> pl.DataFrame:
+        """Write the compound table with DIPL and its dose rows; return the dose rows."""
+        self.write_table(page_table_with_dipl())
+        doses = page_doses()
+        doses.write_parquet(self.artefacts / "doses.parquet")
+        return doses
+
+    @staticmethod
+    def row_switch(html: str) -> dict[str, bool]:
+        """Map each value of the controls form's row switch to whether it is checked."""
+        controls = re.search(
+            r'<form id="data-table-drr-compounds-controls".*?</form>', html, re.DOTALL
+        ).group(0)
+        return {
+            re.search(r'value="([^"]*)"', radio).group(1): bool(
+                re.search(r"\schecked(?=[\s>])", radio)
+            )
+            for radio in re.findall(r'<input type="radio" name="doses"[^>]*>', controls)
+        }
+
+    def test_the_row_switch_sits_in_the_controls_and_defaults_to_the_best_dose(self) -> None:
+        """Two choices above the table, labelled as contracted; one row per compound first."""
+        self.write_doses()
+
+        html = self.client.get(self.page.url).content.decode()
+        text = self.collapse_space(html)
+
+        self.assertEqual(self.row_switch(html), {"best": True, "all": False})
+        self.assertIn("One row per compound, at its best dose", text)
+        self.assertIn("Every tested dose", text)
+        self.assertLess(
+            html.index('name="doses"'), html.index('id="data-table-drr-compounds-content"')
+        )
+
+    def test_a_request_for_every_dose_rerenders_the_switch_chosen(self) -> None:
+        """The query string carries the view, so a reload or a shared link keeps it."""
+        self.write_doses()
+
+        html = self.client.get(self.page.url + "table/?doses=all").content.decode()
+
+        self.assertEqual(self.row_switch(html), {"best": False, "all": True})
+
+    def test_every_dose_shows_one_row_per_compound_and_dose(self) -> None:
+        """The default counts compounds; the switch counts every dose row."""
+        doses = self.write_doses()
+
+        self.assertEqual(self.total(self.htmx("")), 30)
+        response = self.htmx("doses=all&sort=compound&search=CBK001")
+        self.assertEqual(self.total(self.htmx("doses=all")), doses.height)
+        cells = [
+            re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)
+            for row in re.findall(r"<tr[^>]*>(.*?)</tr>", response.content.decode(), re.DOTALL)
+        ]
+        self.assertEqual(
+            [[cell.strip() for cell in row[:3]] for row in cells if row],
+            [["CBK001", "compound 1", "0.3"], ["CBK001", "compound 1", "1"]],
+        )
+
+    def test_hits_only_counts_the_dose_rows_above_the_threshold(self) -> None:
+        """In the every-dose view, Hits only keeps doses, not compounds."""
+        doses = self.write_doses()
+        expected = doses.filter(pl.col("morphology_score") > HIT_THRESHOLD).height
+
+        self.assertEqual(self.total(self.htmx("doses=all&hits=1")), expected)
+        self.assertNotEqual(expected, self.total(self.htmx("hits=1")))
+
+    def test_the_export_follows_the_switch(self) -> None:
+        """Default: today's rows. Every dose: the dose rows. Each matches its table count."""
+        doses = self.write_doses()
+        query = "search=kinase&morph_min=0.3"
+
+        default = pl.read_csv(self.download("download/filtered/csv/?" + query).content)
+        every = pl.read_csv(self.download("download/filtered/csv/?doses=all&" + query).content)
+
+        self.assertEqual(default.height, self.total(self.htmx(query)))
+        self.assertEqual(every.height, self.total(self.htmx("doses=all&" + query)))
+        self.assertEqual(
+            every.height,
+            doses.filter(
+                pl.col("broad_moa").str.contains("kinase") & (pl.col("morphology_score") >= 0.3)
+            ).height,
+        )
+        self.assertGreater(every.height, default.height)
+        self.assertEqual(every.columns, TABLE_COLUMNS)
+
+    def test_the_default_export_is_byte_for_byte_todays(self) -> None:
+        """With the default chosen, doses.parquet changes nothing in the file."""
+        self.write_doses()
+        with_doses = self.download("download/filtered/csv/?search=kinase").content
+
+        (self.artefacts / "doses.parquet").unlink()
+        without = self.download("download/filtered/csv/?search=kinase").content
+
+        self.assertEqual(with_doses, without)
+
+    def test_without_doses_parquet_the_switch_is_hidden_and_every_dose_falls_back(
+        self,
+    ) -> None:
+        """An older generation shows no switch, and doses=all serves the default rows."""
+        self.write_table(page_table_with_dipl())
+
+        page = self.client.get(self.page.url)
+        response = self.htmx("doses=all")
+        exported = pl.read_csv(self.download("download/filtered/csv/?doses=all").content)
+
+        self.assertEqual(self.row_switch(page.content.decode()), {})
+        self.assertNotContains(page, "Every tested dose")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.total(response), 30)
+        self.assertEqual(exported.height, 30)
+
+    def test_the_introduction_says_what_a_row_is_in_each_view(self) -> None:
+        """Criterion 6: the table's own introduction describes both views."""
+        self.write_doses()
+
+        page = self.collapse_space(self.client.get(self.page.url).content.decode())
+
+        self.assertIn("By default, each row is one compound tested in this screen", page)
+        self.assertIn('With "Every tested dose" chosen, each row is one compound at one dose', page)
 
     def htmx(self, query: str) -> object:
         """GET the table route as htmx does."""
@@ -931,7 +1350,7 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
 
         self.assertIn("every compound that matches your current search and filters", note)
         self.assertIn("not only the page shown", note)
-        self.assertIn("one row per compound", note)
+        self.assertIn("one row per compound, or per compound and dose", note)
         self.assertIn(f"<code>{TABLE_COLUMNS[0]}</code> for the compound id", note)
         self.assertIn(f'an empty cell where the table says "{NOT_REPORTED}"', note)
 
@@ -969,7 +1388,7 @@ class TestDrrCompoundTablePage(DrrDownloadRouteTestCase):
 
         self.assertNotRegex(opening, r"\sopen(?=[\s>=])")
         self.assertLess(
-            html.index("Each row is one compound tested in this screen"), html.index(opening)
+            html.index("each row is one compound tested in this screen"), html.index(opening)
         )
         self.assertLess(html.index(opening), html.index('id="data-table-drr-compounds-controls"'))
 

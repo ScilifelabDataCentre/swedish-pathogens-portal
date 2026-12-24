@@ -26,9 +26,11 @@ and show "not reported" — never a zero. Which unscored compounds a page publis
 at all is the screen's compound basis (``publication.py``).
 
 The workbook itself is never copied into media; precompute writes the derived
-``table.parquet`` and the page reads that. One selection function serves both the
-page and its CSV export, so the two can never disagree about which rows a filter
-selects.
+``table.parquet`` and the page reads that. Beside it, ``doses.parquet`` gives each
+measured dose its own row by the same join, for a reader who wants every tested
+dose (every-dose). One selection function serves the page, its CSV export and the
+plate manifest, and it alone reads the row switch, so they can never disagree
+about which rows a filter selects.
 """
 
 from __future__ import annotations
@@ -111,8 +113,21 @@ SORT_OPTIONS: list[tuple[str, str]] = [
     ("cell_count_pct", "Cell count, lowest first"),
     (DIPL_COLUMN, "24 h DIPL, lowest first"),
     (f"-{DIPL_COLUMN}", "24 h DIPL, highest first"),
+    ("compound", "Compound, then dose"),
 ]
 DEFAULT_SORT = "-morphology_score"
+# Not a column: each compound's rows together, by id, lowest dose first.
+COMPOUND_SORT = "compound"
+
+# The row switch (every-dose): query parameter, then its choices in control
+# order. Anything but EVERY_DOSE is the default, one row per compound.
+ROWS_PARAMETER = "doses"
+BEST_DOSE = "best"
+EVERY_DOSE = "all"
+ROW_VIEWS: list[tuple[str, str]] = [
+    (BEST_DOSE, "One row per compound, at its best dose"),
+    (EVERY_DOSE, "Every tested dose"),
+]
 
 # Range filters: query parameter -> (column, lower bound?).
 RANGE_FILTERS: dict[str, tuple[str, bool]] = {
@@ -332,6 +347,46 @@ def build_compound_table(
         report: ``n_rows``, ``n_scored``, ``n_dipl``, ``unmatched_names``,
         ``shared_names`` and ``name_but_not_dose`` (ids).
     """
+    index = _matched_index(compound_index, treated, s8)
+    scored = reduce_to_compounds(
+        index.select("cbkid", "compound_name")
+        .join(doses.select("cbkid", "dose_um"), on="cbkid")
+        .with_columns(_dose_key(pl.col("dose_um")).alias("dose_key"))
+        .join(_keyed_s8(s8), on=["compound_name", "dose_key"]),
+        by="cbkid",
+    ).select("cbkid", "dose_um", "dose_key", *_NUMERIC_COLUMNS[1:])
+
+    table = (
+        index.join(scored, on="cbkid", how="left")
+        .join(_dipl_by_dose(s9), on=["compound_name", "dose_key"], how="left")
+        .select(TABLE_COLUMNS)
+        .sort("cbkid")
+    )
+
+    names = s8["compound_name"].unique().to_list()
+    used = Counter(index["compound_name"].drop_nulls().to_list())
+    report = {
+        "n_rows": table.height,
+        "n_scored": table.filter(pl.col("morphology_score").is_not_null()).height,
+        "n_dipl": table.filter(pl.col(DIPL_COLUMN).is_not_null()).height,
+        "unmatched_names": sorted(set(names) - set(used)),
+        "shared_names": sorted(name for name, count in used.items() if count > 1),
+        "name_but_not_dose": sorted(
+            set(index.filter(pl.col("compound_name").is_not_null())["cbkid"]) - set(scored["cbkid"])
+        ),
+    }
+    return table, report
+
+
+def _matched_index(
+    compound_index: pl.DataFrame, treated: list[str], s8: pl.DataFrame
+) -> pl.DataFrame:
+    """Return the treated rows of the index with their Table S8 name and display name.
+
+    Adds ``compound_name``, the S8 name each id matches (``_match_name``) or
+    null, and replaces ``name`` with the label every compound uses
+    (``compound_name``). Index columns precompute may not have written are null.
+    """
     index = compound_index.with_columns(
         [
             pl.lit(None, dtype=pl.String).alias(column)
@@ -347,52 +402,106 @@ def build_compound_table(
         folded.setdefault(name.casefold(), name)
 
     rows = index.select("pert_iname", "name").rows(named=True)
-    matches = [_match_name((row["pert_iname"], row["name"]), exact, folded) for row in rows]
-    index = index.with_columns(
-        pl.Series("compound_name", matches, dtype=pl.String),
+    return index.with_columns(
+        pl.Series(
+            "compound_name",
+            [_match_name((row["pert_iname"], row["name"]), exact, folded) for row in rows],
+            dtype=pl.String,
+        ),
         pl.Series(
             "name", [compound_name(row["name"], row["pert_iname"]) for row in rows], dtype=pl.String
         ),
     )
 
-    s8_keyed = s8.with_columns(
+
+def _keyed_s8(s8: pl.DataFrame) -> pl.DataFrame:
+    """Key Table S8 by its measured dose: the rounded 1 and 3 µM mapped back, then 3 dp."""
+    return s8.with_columns(
         _dose_key(pl.col("dose_um").replace(S8_DOSE_MAP)).alias("dose_key")
     ).drop("dose_um")
-    scored = reduce_to_compounds(
-        index.select("cbkid", "compound_name")
-        .join(doses.select("cbkid", "dose_um"), on="cbkid")
-        .with_columns(_dose_key(pl.col("dose_um")).alias("dose_key"))
-        .join(s8_keyed, on=["compound_name", "dose_key"]),
-        by="cbkid",
-    ).select("cbkid", "dose_um", "dose_key", *_NUMERIC_COLUMNS[1:])
 
-    dipl = (
-        s9.group_by("compound_name", _dose_key(pl.col("dose_um")).alias("dose_key")).agg(
-            pl.col(DIPL_COLUMN).max()
-        )
-        if s9 is not None
-        else pl.DataFrame(
+
+def _dipl_by_dose(s9: pl.DataFrame | None) -> pl.DataFrame:
+    """Return Table S9's DIPL per (name, dose key), the higher where a pair repeats."""
+    if s9 is None:
+        return pl.DataFrame(
             schema={"compound_name": pl.String, "dose_key": pl.Int64, DIPL_COLUMN: pl.Float64}
         )
+    return s9.group_by("compound_name", _dose_key(pl.col("dose_um")).alias("dose_key")).agg(
+        pl.col(DIPL_COLUMN).max()
     )
 
+
+def build_dose_table(
+    compound_index: pl.DataFrame,
+    treated: list[str],
+    s8: pl.DataFrame,
+    doses: pl.DataFrame,
+    s9: pl.DataFrame | None = None,
+) -> tuple[pl.DataFrame, dict[str, Any]]:
+    """Give every measured dose of each treated compound its own row (every-dose).
+
+    The join is ``build_compound_table``'s: the same name matching, the same
+    rounded dose key, and DIPL at the row's own dose. Where Table S8 repeats a
+    (name, dose) pair, the row with the highest morphology score is kept — the
+    rule the best-dose row follows — so each compound's best row here is its
+    row in the compound table. A dose S8 did not score keeps its row with null
+    scores, and a compound with no measured dose keeps one row with a null dose,
+    so the two views always hold the same compounds.
+
+    Args:
+        compound_index: The index precompute builds (``compounds.parquet``).
+        treated: The treated ids, from ``treated_ids``.
+        s8: Table S8, from ``load_table_s8``.
+        doses: The measured doses, from ``tested_doses``.
+        s9: Table S9, from ``load_table_s9``, or ``None``.
+
+    Returns:
+        The rows (``TABLE_COLUMNS``, sorted by ``cbkid`` then dose) and a
+        JSON-serialisable report: ``n_rows``, ``n_compounds``, ``n_scored``,
+        ``n_dipl`` and ``repeated_pairs``, each S8 name whose (name, dose) pair
+        repeats at a measured dose mapped to how many doses repeat.
+    """
+    index = _matched_index(compound_index, treated, s8)
+    measured = index.join(doses.select("cbkid", "dose_um"), on="cbkid", how="left").with_columns(
+        _dose_key(pl.col("dose_um")).alias("dose_key")
+    )
+    joined = measured.select("cbkid", "compound_name", "dose_key").join(
+        _keyed_s8(s8), on=["compound_name", "dose_key"]
+    )
+    scores = (
+        joined.sort(
+            ["cbkid", "dose_key", "morphology_score"],
+            descending=[False, False, True],
+            nulls_last=True,
+            maintain_order=True,
+        )
+        .group_by("cbkid", "dose_key", maintain_order=True)
+        .first()
+        .drop("compound_name")
+    )
     table = (
-        index.join(scored, on="cbkid", how="left")
-        .join(dipl, on=["compound_name", "dose_key"], how="left")
+        measured.join(scores, on=["cbkid", "dose_key"], how="left")
+        .join(_dipl_by_dose(s9), on=["compound_name", "dose_key"], how="left")
         .select(TABLE_COLUMNS)
-        .sort("cbkid")
+        .sort(["cbkid", "dose_um"], nulls_last=True)
     )
 
-    used = Counter(match for match in matches if match is not None)
+    repeats = (
+        joined.group_by("cbkid", "compound_name", "dose_key")
+        .len()
+        .filter(pl.col("len") > 1)
+        .unique(["compound_name", "dose_key"])
+        .group_by("compound_name")
+        .len()
+        .sort("compound_name")
+    )
     report = {
         "n_rows": table.height,
+        "n_compounds": table["cbkid"].n_unique(),
         "n_scored": table.filter(pl.col("morphology_score").is_not_null()).height,
         "n_dipl": table.filter(pl.col(DIPL_COLUMN).is_not_null()).height,
-        "unmatched_names": sorted(set(names) - set(used)),
-        "shared_names": sorted(name for name, count in used.items() if count > 1),
-        "name_but_not_dose": sorted(
-            set(index.filter(pl.col("compound_name").is_not_null())["cbkid"]) - set(scored["cbkid"])
-        ),
+        "repeated_pairs": dict(repeats.iter_rows()),
     }
     return table, report
 
@@ -437,20 +546,35 @@ def sort_key(params: Mapping[str, str]) -> str:
     return requested if requested in dict(SORT_OPTIONS) else DEFAULT_SORT
 
 
-def select_rows(frame: pl.DataFrame, params: Mapping[str, str]) -> pl.DataFrame:
-    """Apply a reader's filters, search and sort — the one selection for view and export.
+def row_view(params: Mapping[str, str]) -> str:
+    """Return the rows the reader chose: ``EVERY_DOSE``, or the default ``BEST_DOSE``."""
+    return EVERY_DOSE if params.get(ROWS_PARAMETER) == EVERY_DOSE else BEST_DOSE
 
-    The search is the shared data table's own semantics (a case-insensitive
-    substring of any rendered cell, ``cms/services/data_table.py``), applied here
-    too so the CSV export carries exactly the rows the table counts.
+
+def select_rows(
+    frame: pl.DataFrame, params: Mapping[str, str], doses: pl.DataFrame | None = None
+) -> pl.DataFrame:
+    """Apply a reader's rows, filters, search and sort — the one selection for view and export.
+
+    The row switch picks the frame: the dose rows when the reader chose every
+    dose and they exist, the compound rows otherwise, so a generation without
+    ``doses.parquet`` answers every request with the default. Every control
+    then applies to each row of that frame. The search is the shared data
+    table's own semantics (a case-insensitive substring of any rendered cell,
+    ``cms/services/data_table.py``), applied here too so the CSV export carries
+    exactly the rows the table counts.
 
     Args:
-        frame: A table with ``TABLE_COLUMNS``.
+        frame: The compound table, with ``TABLE_COLUMNS``.
         params: The request's query parameters.
+        doses: The dose rows (``build_dose_table``), or ``None`` when there are none.
 
     Returns:
-        The selected rows in ``TABLE_COLUMNS`` order, sorted, unscored rows last.
+        The selected rows in ``TABLE_COLUMNS`` order, sorted, unscored rows last;
+        ties break on compound id, then dose.
     """
+    if doses is not None and row_view(params) == EVERY_DOSE:
+        frame = doses
     selected = frame.select(TABLE_COLUMNS)
     for parameter, (column, is_lower) in RANGE_FILTERS.items():
         bound = _number(params.get(parameter, ""))
@@ -469,9 +593,12 @@ def select_rows(frame: pl.DataFrame, params: Mapping[str, str]) -> pl.DataFrame:
         selected = selected.filter(pl.Series(mask, dtype=pl.Boolean))
 
     key = sort_key(params)
-    column = key.lstrip("-")
+    if key == COMPOUND_SORT:
+        return selected.sort(["cbkid", "dose_um"], nulls_last=True)
     return selected.sort(
-        [column, "cbkid"], descending=[key.startswith("-"), False], nulls_last=True
+        [key.lstrip("-"), "cbkid", "dose_um"],
+        descending=[key.startswith("-"), False, False],
+        nulls_last=True,
     )
 
 
@@ -484,4 +611,5 @@ def filter_state(params: Mapping[str, str]) -> dict[str, str]:
     }
     state["hits"] = "1" if params.get("hits") else ""
     state["sort"] = sort_key(params)
+    state[ROWS_PARAMETER] = row_view(params)
     return state
