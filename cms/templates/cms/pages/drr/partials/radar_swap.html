@@ -1,0 +1,8 @@
+{% comment %}
+The radar route's response (FREYA-3078): the figure partial, which replaces
+the compound radar, and an out-of-band update to the page's live region.
+innerHTML swaps only the region's text, so the region itself stays in the page
+and a screen reader announces the radar now shown.
+{% endcomment %}
+{% include "cms/pages/drr/partials/radar_figure.html" %}
+<span id="drr-radar-status" hx-swap-oob="innerHTML">{{ status }}</span>

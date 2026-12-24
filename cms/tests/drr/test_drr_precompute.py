@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tempfile
@@ -30,6 +31,8 @@ from dashboard_visualisation.drr.figures import (
     clip_figure_values,
 )
 from dashboard_visualisation.drr.loader import load_feature_table
+from dashboard_visualisation.drr.plates import EXCLUDED_PLATES
+from dashboard_visualisation.drr.publication import COMPOUND_BASES, PUBLISHED_DATA_BASIS
 from dashboard_visualisation.drr.radar import POPULATION_LABELS
 
 # The registered screen: its channel-to-stain map is what the run resolves, and
@@ -193,6 +196,11 @@ class DrrPrecomputeTests(TestCase):
         self.plate_metadata_path.write_text(PLATE_METADATA_TSV, encoding="utf-8")
         self.media = self.base / "media"
         self.out_dir = self.media / "drr" / SLUG
+        # Most of these runs leave out Table S8 or the name lookup, which the
+        # screen's compound basis needs; the cut has its own class below.
+        basis = patch.dict(COMPOUND_BASES, {SLUG: None})
+        basis.start()
+        self.addCleanup(basis.stop)
 
     def _write_names(self, names: list[str] | None = None) -> Path:
         """Write the name lookup as a compressed Arrow file, as upstream ships it."""
@@ -237,8 +245,12 @@ class DrrPrecomputeTests(TestCase):
                 **extra,
             )
 
-    def _write_table_s8(self, morphology: object = 0.8) -> Path:
-        """Write a two-dose Table S8 naming CBK1's CBCS name, doses stored as text."""
+    def _write_table_s8(self, morphology: object = 0.8, best_dose: str = "10") -> Path:
+        """Write a two-dose Table S8 naming CBK1's CBCS name, doses stored as text.
+
+        CBK1 is measured at 10 µM only, so its best dose must be 10 for it to score:
+        the table joins on name and dose (FREYA-2540).
+        """
         workbook = Workbook()
         sheet = workbook.active
         sheet.append(
@@ -250,9 +262,21 @@ class DrrPrecomputeTests(TestCase):
                 "Infection rate (%)",
             ]
         )
-        sheet.append(["compoundA", "1", morphology, 100, 20])
+        sheet.append(["compoundA", best_dose, morphology, 100, 20])
         sheet.append(["compoundA", "0.3", 0.1, 104, 95])
         path = self.base / "s8.xlsx"
+        workbook.save(path)
+        return path
+
+    def _write_table_s9(self, dipl: str = "12.5") -> Path:
+        """Write Table S9's %DIPL sheet: compoundA at CBK1's 10 µM and at a dose it lacks."""
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "%DIPL"
+        sheet.append(["Compound_name", "concentration (uM)", "24h DIPL (%)", "24h cell count"])
+        sheet.append(["compoundA", "10", dipl, "180"])
+        sheet.append(["compoundA", "0.833333333", "99", "200"])
+        path = self.base / "s9.xlsx"
         workbook.save(path)
         return path
 
@@ -631,6 +655,23 @@ class DrrPrecomputeTests(TestCase):
 
         self.assertIn("compoundA (CBK1)", payload["layout"]["title"]["text"])
 
+    def test_a_radar_without_a_cbcs_name_is_titled_by_its_pert_iname(self) -> None:
+        """CBK3 has no CBCS row, so its radar is titled from the name lookup."""
+        names_path = self.base / "names.feather"
+        pl.DataFrame(
+            {
+                "cbkid": [*NAME_LOOKUP_ROWS["cbkid"], "CBK3"],
+                "pert_iname": [*NAME_LOOKUP_ROWS["pert_iname"], "nirmatrelvir"],
+                "pert_type": [*NAME_LOOKUP_ROWS["pert_type"], "trt"],
+            }
+        ).write_ipc(names_path, compression="zstd")
+        self._run(compound_names=str(names_path))
+        payload = json.loads(
+            (self.out_dir / "figures" / "radar" / "CBK3.json").read_text(encoding="utf-8")
+        )
+
+        self.assertIn("nirmatrelvir (CBK3)", payload["layout"]["title"]["text"])
+
     def test_the_index_records_each_radars_artefact_key(self) -> None:
         """The route resolves a reader's cbkid through this column, never by hand."""
         self._run()
@@ -710,7 +751,9 @@ class DrrPrecomputeTests(TestCase):
 
         for axis, component, want in (("xaxis", "PC1", expected[0]), ("yaxis", "PC2", expected[1])):
             title = layout[axis]["title"]["text"]
-            match = re.fullmatch(rf"{component} \((\d+\.\d)% variance\)", title)
+            match = re.fullmatch(
+                rf"{component} \((\d+\.\d)% of the fitted wells' variance\)", title
+            )
             self.assertIsNotNone(match, title)
             self.assertEqual(match.group(1), f"{want:.1f}", title)
 
@@ -718,6 +761,71 @@ class DrrPrecomputeTests(TestCase):
         # assertion above is sensitive to which basis the figure actually used.
         on_all_columns = self._variance_shares(table.numeric_matrix())
         self.assertNotEqual(f"{on_all_columns[0]:.1f}", f"{expected[0]:.1f}")
+
+    def test_summary_records_the_pca_threshold_and_its_count(self) -> None:
+        """``summary.json`` says which wells the PCA fits and how many it leaves out.
+
+        Every fixture well has over a thousand nuclei, so at the agreed 50 none
+        is near-empty; at 1,200 the two wells below it are (FREYA-3200).
+        """
+        self._run()
+        default = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        with patch("dashboard_visualisation.drr.figures.NEAR_EMPTY_NUCLEI_THRESHOLD", 1200):
+            self._run()
+        raised = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            default["feature_sets"]["figures"]["pca_fit"],
+            {
+                "column": "Count_nuclei",
+                "min_nuclei": 50,
+                "n_wells_fitted": 6,
+                "n_near_empty_wells": 0,
+            },
+        )
+        self.assertEqual(
+            raised["feature_sets"]["figures"]["pca_fit"],
+            {
+                "column": "Count_nuclei",
+                "min_nuclei": 1200,
+                "n_wells_fitted": 4,
+                "n_near_empty_wells": 2,
+            },
+        )
+
+    def test_the_pca_threshold_leaves_the_downloads_byte_identical(self) -> None:
+        """The near-empty wells leave the PCA only: both downloads keep every well."""
+        self._run()
+        before = {
+            name: (self.out_dir / name).read_bytes()
+            for name in ("features.csv", "features.parquet")
+        }
+
+        with patch("dashboard_visualisation.drr.figures.NEAR_EMPTY_NUCLEI_THRESHOLD", 1200):
+            self._run()
+
+        for name, content in before.items():
+            self.assertEqual((self.out_dir / name).read_bytes(), content, name)
+        self.assertEqual(pl.read_parquet(self.out_dir / "features.parquet").height, 6)
+
+    def test_the_pca_threshold_busts_the_render_cache(self) -> None:
+        """A changed threshold moves the snippet digest, though no input moved."""
+        self._run()
+        first = DrrDatasetData.get_data(SLUG)
+        first_inputs = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))[
+            "source"
+        ]["inputs_sha256"]
+
+        with patch("dashboard_visualisation.drr.figures.NEAR_EMPTY_NUCLEI_THRESHOLD", 1200):
+            self._run()
+        second = DrrDatasetData.get_data(SLUG)
+        second_inputs = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))[
+            "source"
+        ]["inputs_sha256"]
+
+        self.assertNotEqual(second.source_file_hash, first.source_file_hash)
+        self.assertEqual(second_inputs, first_inputs)
 
     @staticmethod
     def _variance_shares(matrix: np.ndarray) -> np.ndarray:
@@ -780,10 +888,11 @@ class DrrPrecomputeTests(TestCase):
                 "broad_moa",
                 "broad_target",
                 "radar_key",
+                "pca_key",
             ],
         )
         self.assertEqual(compounds["cbkid_normalized"].to_list(), ["CBK1", "CBK2", "CBK3"])
-        self.assertEqual(compounds["kind"].unique().to_list(), ["compound"])
+        self.assertEqual(compounds["kind"].to_list(), ["compound", "control", "compound"])
 
     def test_compound_names_are_joined_when_supplied(self) -> None:
         """The lookup adds pert_iname last; conditions and absent ids stay null."""
@@ -802,6 +911,7 @@ class DrrPrecomputeTests(TestCase):
                 "broad_target",
                 "pert_iname",
                 "radar_key",
+                "pca_key",
             ],
         )
         self.assertEqual(compounds["pert_iname"].to_list(), ["remdesivir", None, None])
@@ -862,9 +972,9 @@ class DrrPrecomputeTests(TestCase):
         self._run()
         summary = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
         recon = summary["compound_reconciliation"]
-        self.assertEqual(recon["n_compound_ids"], 3)
-        self.assertEqual(recon["n_control_ids"], 0)
-        self.assertEqual(recon["n_annotated"], 2)
+        self.assertEqual(recon["n_compound_ids"], 2)
+        self.assertEqual(recon["n_control_ids"], 1)
+        self.assertEqual(recon["n_annotated"], 1)
         self.assertEqual(recon["n_recovered"], 0)
         self.assertEqual(recon["n_unannotated"], 1)
         self.assertEqual(recon["unmatched_cbkids"], ["CBK3"])
@@ -992,6 +1102,50 @@ class DrrPrecomputeTests(TestCase):
             del summary["plate_basis"]["n_rows_excluded"]
         self.assertEqual(second, first)
 
+    # The plate manifest's map and root (FREYA-2582).
+
+    def test_the_plate_map_is_written_one_row_per_compound_and_archive(self) -> None:
+        """plates.parquet holds (cbkid, plate_stem, archive_path) of treated wells, collapsed."""
+        self._run()
+
+        plate_map = pl.read_parquet(self.out_dir / "plates.parquet")
+
+        self.assertEqual(plate_map.columns, ["cbkid", "plate_stem", "archive_path"])
+        self.assertEqual(
+            plate_map.rows(),
+            [
+                ("CBK1", "P1", "covid-repurpose/P1_SSS-val_2023.ome.zarr.zip"),
+                ("CBK3", "P2", "covid-repurpose/P2_SSS-val_2023.ome.zarr.zip"),
+            ],
+        )
+
+    def test_summary_records_the_bia_root(self) -> None:
+        """The root the run was given is stored, so no template ever holds one."""
+        root = "https://ftp.example.org/biostudies/fire/S-BIAD/580/S-BIAD2580"
+        self._run(bia_root=root)
+        summary = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(summary["plate_manifest"], {"bia_root": root})
+        self.assertEqual(DrrDatasetData.get_data(SLUG).summary["plate_manifest"]["bia_root"], root)
+
+    def test_without_a_bia_root_the_key_is_absent(self) -> None:
+        """No root, no manifest block: the page withholds the panel."""
+        self._run()
+        summary = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertNotIn("plate_manifest", summary)
+        self.assertTrue((self.out_dir / "plates.parquet").is_file())
+
+    def test_a_non_https_bia_root_fails_before_anything_is_written(self) -> None:
+        """A plain-http, schemeless or hostless root is refused and nothing is written."""
+        for root in ("http://ftp.example.org/x", "ftp.example.org/x", "https:///x"):
+            with (
+                self.subTest(root=root),
+                self.assertRaisesMessage(CommandError, "--bia-root"),
+            ):
+                self._run(bia_root=root)
+            self.assertFalse(self.out_dir.exists(), root)
+
     def test_a_row_with_no_deposited_image_is_counted(self) -> None:
         """The guard reports rows the deposit cannot name, rather than assuming none."""
         self.plate_metadata_path.write_text(
@@ -1025,6 +1179,57 @@ class DrrPrecomputeTests(TestCase):
             self._run()
         self.assertFalse(self.out_dir.exists())
 
+    def test_a_zero_byte_plate_metadata_file_leaves_the_artefacts_untouched(self) -> None:
+        """An empty image-metadata file stops a re-run by name, before any write (FREYA-3129)."""
+        self._run()
+        before = self._artefact_bytes()
+        row = DrrDatasetData.get_data(SLUG)
+
+        self.plate_metadata_path.write_bytes(b"")
+        with self.assertRaisesMessage(CommandError, str(self.plate_metadata_path)):
+            self._run()
+
+        self.assertEqual(self._artefact_bytes(), before)
+        reloaded = DrrDatasetData.get_data(SLUG)
+        self.assertEqual(reloaded.source_file_hash, row.source_file_hash)
+        self.assertEqual(reloaded.data, row.data)
+
+    def test_a_missing_barcode_leaves_the_artefacts_untouched(self) -> None:
+        """Null and empty barcodes stop a re-run, counted, before any write (FREYA-3127)."""
+        self._run()
+        before = self._artefact_bytes()
+        row = DrrDatasetData.get_data(SLUG)
+
+        # A bare empty field reads as null, a quoted one as the empty string.
+        self.input_path.write_text(
+            FEATURE_CSV.replace("0;P1;A01;", "0;;A01;").replace("3;P2;B01;", '3;"";B01;'),
+            encoding="utf-8",
+        )
+        with self.assertRaisesMessage(CommandError, "2 row(s)"):
+            self._run()
+
+        self.assertEqual(self._artefact_bytes(), before)
+        reloaded = DrrDatasetData.get_data(SLUG)
+        self.assertEqual(reloaded.source_file_hash, row.source_file_hash)
+        self.assertEqual(reloaded.data, row.data)
+
+    def test_an_unclassifiable_id_leaves_the_artefacts_untouched(self) -> None:
+        """An id that is neither compound nor control stops a re-run by name (FREYA-3126)."""
+        self._run()
+        before = self._artefact_bytes()
+        row = DrrDatasetData.get_data(SLUG)
+
+        self.input_path.write_text(
+            FEATURE_CSV.replace(";trt;B1;10;CBK3;", ";av_con;B1;10;CBK3;"), encoding="utf-8"
+        )
+        with self.assertRaisesMessage(CommandError, "CBK3"):
+            self._run()
+
+        self.assertEqual(self._artefact_bytes(), before)
+        reloaded = DrrDatasetData.get_data(SLUG)
+        self.assertEqual(reloaded.source_file_hash, row.source_file_hash)
+        self.assertEqual(reloaded.data, row.data)
+
     def test_plate_metadata_is_an_input_to_the_digests(self) -> None:
         """A changed deposit record moves the inputs digest, as any input does."""
         self._run()
@@ -1040,6 +1245,72 @@ class DrrPrecomputeTests(TestCase):
         self.assertEqual(second["sha256"], first["sha256"])
         self.assertNotEqual(second["inputs_sha256"], first["inputs_sha256"])
 
+    def _digests(self) -> tuple[str, str, str]:
+        """Return the feature, inputs and render-cache digests of the last run."""
+        source = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["source"]
+        return (
+            source["sha256"],
+            source["inputs_sha256"],
+            DrrDatasetData.get_data(SLUG).source_file_hash,
+        )
+
+    def test_a_changed_plate_basis_moves_both_digests(self) -> None:
+        """Another basis on byte-identical files is another data set (FREYA-3128).
+
+        Every artefact moves with the basis while no input file does, so without
+        the basis in both digests the render caches would keep the old figures for
+        a day and the data-updated date would not see the change.
+        """
+        self._run()
+        feature_sha, inputs_sha, source_hash = self._digests()
+
+        registered = EXCLUDED_PLATES[SLUG]
+        for basis in (registered[1:], ()):
+            with self.subTest(basis=basis), patch.dict(EXCLUDED_PLATES, {SLUG: basis}):
+                self._run()
+                second_feature_sha, second_inputs_sha, second_source_hash = self._digests()
+
+                self.assertEqual(second_feature_sha, feature_sha)
+                self.assertNotEqual(second_inputs_sha, inputs_sha)
+                self.assertNotEqual(second_source_hash, source_hash)
+
+    def test_the_plate_basis_digest_ignores_the_order_of_its_stems(self) -> None:
+        """The basis is a set of plates, so declaring it in another order is no change."""
+        self._run()
+        first = self._digests()
+
+        with patch.dict(EXCLUDED_PLATES, {SLUG: tuple(reversed(EXCLUDED_PLATES[SLUG]))}):
+            self._run()
+
+        self.assertEqual(self._digests(), first)
+
+        # No fixture row sits on an excluded plate, so only the basis itself can
+        # move the digests here.
+        with patch.dict(EXCLUDED_PLATES, {SLUG: ()}):
+            self._run()
+
+        _, inputs_sha, source_hash = self._digests()
+        self.assertNotEqual(inputs_sha, first[1])
+        self.assertNotEqual(source_hash, first[2])
+
+    def test_an_unchanged_basis_reproduces_both_digests(self) -> None:
+        """Same files, same basis: all three digests come out identical."""
+        self._run()
+        first = self._digests()
+
+        self._run()
+
+        self.assertEqual(self._digests(), first)
+
+    def test_summary_names_no_excluded_stem(self) -> None:
+        """The basis reaches the digests only: its stems stay out of summary.json (FREYA-3008)."""
+        self._run()
+        text = (self.out_dir / "summary.json").read_text(encoding="utf-8")
+
+        for stem in EXCLUDED_PLATES[SLUG]:
+            self.assertNotIn(stem, text)
+        self.assertNotIn("plate-basis", text)
+
     def test_table_s8_writes_one_row_per_treated_compound(self) -> None:
         """CBK1 and CBK3 are treated; CBK2 holds only controls and gets no row."""
         self._run(table_s8=str(self._write_table_s8()))
@@ -1049,9 +1320,76 @@ class DrrPrecomputeTests(TestCase):
         cbk1 = table.row(0, named=True)
         self.assertEqual(
             (cbk1["morphology_score"], cbk1["infection_rate_pct"], cbk1["dose_um"]),
-            (0.8, 20.0, 1.0),
+            (0.8, 20.0, 10.0),
         )
         self.assertIsNone(table.row(1, named=True)["morphology_score"])
+
+    def test_table_s9_writes_the_dipl_column_at_each_rows_dose(self) -> None:
+        """CBK1 takes S9's 10 µM reading, not the higher one at a dose it was not tested at."""
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+
+        self.assertEqual(table["dipl_24h_pct"].to_list(), [12.5, None])
+
+    def test_without_table_s9_the_dipl_column_is_null(self) -> None:
+        """The column is written either way, empty, and the summary names no S9 workbook."""
+        self._run(table_s8=str(self._write_table_s8()))
+
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual(table["dipl_24h_pct"].null_count(), table.height)
+        self.assertEqual(block["n_dipl"], 0)
+        self.assertIsNone(block["table_s9"])
+
+    def test_summary_records_table_s9_and_the_dose_join(self) -> None:
+        """The table block names S9 and its digest, counts DIPL rows, lists name-only ids."""
+        s9_path = self._write_table_s9()
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(s9_path))
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual(
+            block["table_s9"],
+            {"filename": "s9.xlsx", "sha256": hashlib.sha256(s9_path.read_bytes()).hexdigest()},
+        )
+        self.assertEqual(block["n_dipl"], 1)
+        self.assertEqual(block["name_but_not_dose"], [])
+
+        self._run(table_s8=str(self._write_table_s8(best_dose="1")), table_s9=str(s9_path))
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual((block["n_scored"], block["n_dipl"]), (0, 0))
+        self.assertEqual(block["name_but_not_dose"], ["CBK1"])
+
+    def test_a_changed_table_s9_moves_the_inputs_digest(self) -> None:
+        """S9 is an input like S8: another reading is another data set."""
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+        first = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self._run(
+            table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9(dipl="40"))
+        )
+        second = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertNotEqual(first["source"]["inputs_sha256"], second["source"]["inputs_sha256"])
+
+    def test_table_s9_without_table_s8_fails_before_anything_is_written(self) -> None:
+        """S9 only fills a column of the S8 table, so alone it is a mistake, not a no-op."""
+        with self.assertRaisesMessage(CommandError, "--table-s9 needs --table-s8"):
+            self._run(table_s9=str(self._write_table_s9()))
+
+        self.assertFalse(self.out_dir.exists())
+
+    def test_a_malformed_table_s9_fails_before_anything_is_written(self) -> None:
+        """A non-numeric DIPL stops the run with no artefact directory created."""
+        with self.assertRaisesMessage(CommandError, "dipl_24h_pct"):
+            self._run(
+                table_s8=str(self._write_table_s8()),
+                table_s9=str(self._write_table_s9(dipl="n/a")),
+            )
+
+        self.assertFalse(self.out_dir.exists())
 
     def test_summary_records_the_table_and_its_source(self) -> None:
         """The table block names the workbook, its digest and what the join did."""
@@ -1078,9 +1416,60 @@ class DrrPrecomputeTests(TestCase):
             with_table["source"]["inputs_sha256"], without["source"]["inputs_sha256"]
         )
 
+    def _write_two_dose_input(self) -> None:
+        """Measure CBK1's second well at 0.3 µM, a dose Table S8 scores at 0.1."""
+        self.input_path.write_text(
+            FEATURE_CSV.replace("1;P1;A02;10;trt;B1;10;CBK1", "1;P1;A02;10;trt;B1;0.3;CBK1"),
+            encoding="utf-8",
+        )
+
+    def test_table_s8_writes_one_dose_row_per_measured_dose(self) -> None:
+        """CBK1 at 0.3 and 10 µM, CBK3 at 10 µM unscored; table.parquet keeps one row each."""
+        self._write_two_dose_input()
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+
+        doses = pl.read_parquet(self.out_dir / "doses.parquet")
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+
+        self.assertEqual(
+            doses.select("cbkid", "dose_um", "morphology_score", "dipl_24h_pct").rows(),
+            [("CBK1", 0.3, 0.1, None), ("CBK1", 10.0, 0.8, 12.5), ("CBK3", 10.0, None, None)],
+        )
+        self.assertEqual(table["cbkid"].to_list(), ["CBK1", "CBK3"])
+        self.assertEqual(table.row(0, named=True), doses.row(1, named=True))
+
+    def test_summary_counts_the_dose_rows(self) -> None:
+        """The table block gains the dose rows' counts and the repeated S8 pairs."""
+        self._write_two_dose_input()
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
+        block = json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))["table"]
+
+        self.assertEqual(
+            block["doses"],
+            {
+                "n_rows": 3,
+                "n_compounds": 2,
+                "n_scored": 2,
+                "n_dipl": 1,
+                "repeated_pairs": {},
+            },
+        )
+        self.assertEqual((block["n_rows"], block["n_scored"]), (2, 1))
+
+    def test_without_table_s8_no_dose_rows_are_written_and_stale_ones_go(self) -> None:
+        """A run without the workbook leaves no doses.parquet from an earlier generation."""
+        self._run(table_s8=str(self._write_table_s8()))
+        self.assertTrue((self.out_dir / "doses.parquet").is_file())
+
+        self._run()
+
+        self.assertFalse((self.out_dir / "doses.parquet").exists())
+
     def test_the_workbook_is_never_copied_into_media(self) -> None:
         """Only the derived table lands under media; the xlsx stays where it was."""
         self._run(table_s8=str(self._write_table_s8()))
+
+        self._run(table_s8=str(self._write_table_s8()), table_s9=str(self._write_table_s9()))
 
         self.assertEqual(list(self.media.rglob("*.xlsx")), [])
 
@@ -1090,3 +1479,243 @@ class DrrPrecomputeTests(TestCase):
             self._run(table_s8=str(self._write_table_s8(morphology="n/a")))
 
         self.assertFalse(self.out_dir.exists())
+
+
+# One more treated compound for the publication cut: CBK5 is unscored, as CBK3 is,
+# but in the authors' input, as nirmatrelvir is. Its well sits on P2 beside CBK3's.
+PUBLISHED_UNSCORED_ROW = "6;P2;B04;10;trt;B1;10;CBK5;1180;1.3;2.3;3.5;0.25;0.65;2.2;4.4;0.66\n"
+PUBLISHED_UNSCORED_IMAGE = (
+    "covid-repurpose/P2_SSS-val_2023.ome.zarr.zip\tP2_SSS-val_2023\tB04\tCBK5\n"
+)
+
+
+def write_publication_inputs(base: Path) -> dict[str, str]:
+    """Write the cut's fixture under ``base``: the inputs with CBK5, S8 and the name lookup.
+
+    Table S8 scores CBK1 (``compoundA``) at its measured 10 µM; the name lookup
+    adds CBK5, unscored. CBK3 is in neither, so the screen's basis removes it.
+
+    Returns:
+        The ``drr_precompute`` options naming each file.
+    """
+    paths = {
+        "input": base / "features.csv",
+        "metadata": base / "metadata.tsv",
+        "plate_metadata": base / "plates.tsv",
+        "compound_names": base / "names.feather",
+        "table_s8": base / "s8.xlsx",
+    }
+    paths["input"].write_text(FEATURE_CSV + PUBLISHED_UNSCORED_ROW, encoding="utf-8")
+    paths["metadata"].write_text(METADATA_TSV, encoding="utf-8")
+    paths["plate_metadata"].write_text(
+        PLATE_METADATA_TSV + PUBLISHED_UNSCORED_IMAGE, encoding="utf-8"
+    )
+    pl.DataFrame(
+        {
+            "cbkid": [*NAME_LOOKUP_ROWS["cbkid"], "CBK5"],
+            "pert_iname": [*NAME_LOOKUP_ROWS["pert_iname"], "nirmatrelvir"],
+            "pert_type": [*NAME_LOOKUP_ROWS["pert_type"], "trt"],
+        }
+    ).write_ipc(paths["compound_names"], compression="zstd")
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(
+        [
+            "Compound_name",
+            "Concentration (uM)",
+            "morphology_score",
+            "Cell count (%)",
+            "Infection rate (%)",
+        ]
+    )
+    sheet.append(["compoundA", "10", 0.8, 100, 20])
+    workbook.save(paths["table_s8"])
+    return {key: str(path) for key, path in paths.items()}
+
+
+class DrrPublicationCutPrecomputeTests(TestCase):
+    """The screen's compound basis on a run (C-Q34): CBK1 scored, CBK5 in the input, CBK3 cut."""
+
+    def setUp(self) -> None:
+        """Write the cut's fixture and an isolated media root."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        self.inputs = write_publication_inputs(base)
+        self.input_path = Path(self.inputs["input"])
+        self.metadata_path = Path(self.inputs["metadata"])
+        self.plate_metadata_path = Path(self.inputs["plate_metadata"])
+        self.media = base / "media"
+        self.out_dir = self.media / "drr" / SLUG
+
+    def _run(self, **extra: object) -> None:
+        """Run precompute on the registered screen; an option given as ``None`` is left out."""
+        options = {**self.inputs, **extra}
+        with override_settings(MEDIA_ROOT=str(self.media)):
+            call_command(
+                "drr_precompute",
+                slug=SLUG,
+                title="Test DRR",
+                **{key: value for key, value in options.items() if value is not None},
+            )
+
+    def _summary(self) -> dict:
+        """Return the last run's summary.json."""
+        return json.loads((self.out_dir / "summary.json").read_text(encoding="utf-8"))
+
+    def _artefact_bytes(self) -> dict[str, bytes]:
+        """Return every artefact the run wrote, keyed by its path under the dataset."""
+        return {
+            str(path.relative_to(self.out_dir)): path.read_bytes()
+            for path in sorted(self.out_dir.rglob("*"))
+            if path.is_file()
+        }
+
+    def _digests(self) -> tuple[str, str, str]:
+        """Return the feature, inputs and render-cache digests of the last run."""
+        source = self._summary()["source"]
+        return (
+            source["sha256"],
+            source["inputs_sha256"],
+            DrrDatasetData.get_data(SLUG).source_file_hash,
+        )
+
+    def test_an_out_of_set_compound_reaches_no_artefact(self) -> None:
+        """CBK3 is in no download, index, table, plate map, radar or overlay, nor any file."""
+        self._run()
+
+        for name in ("features.parquet", "compounds.parquet", "table.parquet", "plates.parquet"):
+            with self.subTest(artefact=name):
+                ids = pl.read_parquet(self.out_dir / name)["cbkid"].to_list()
+                self.assertNotIn("CBK3", ids)
+                self.assertIn("CBK5", ids)
+        for name, content in self._artefact_bytes().items():
+            self.assertNotIn(b"CBK3", content, name)
+
+    def test_an_unscored_compound_from_the_input_keeps_every_surface(self) -> None:
+        """CBK5 keeps its table row, unscored, its radar and its overlay."""
+        self._run()
+
+        table = pl.read_parquet(self.out_dir / "table.parquet")
+        self.assertEqual(table["cbkid"].to_list(), ["CBK1", "CBK5"])
+        self.assertIsNone(table.row(1, named=True)["morphology_score"])
+        index = pl.read_parquet(self.out_dir / "compounds.parquet").filter(
+            pl.col("cbkid") == "CBK5"
+        )
+        radar_key, pca_key = index.row(0, named=True)["radar_key"], index["pca_key"][0]
+        self.assertTrue((self.out_dir / "figures" / "radar" / f"{radar_key}.json").is_file())
+        self.assertTrue(
+            (self.out_dir / "figures" / "pca" / "compound" / f"{pca_key}.json").is_file()
+        )
+
+    def test_the_cut_removes_the_treated_wells_only(self) -> None:
+        """CBK3's two wells go; the controls and the kept compounds' wells stay."""
+        self._run()
+        summary = self._summary()
+
+        self.assertEqual(summary["n_profiles"], 5)
+        self.assertEqual(summary["n_compounds"], 3)
+        self.assertEqual(summary["n_plates"], 2)
+        self.assertEqual(summary["pert_type_counts"], {"negcon": 1, "non-inf": 1, "trt": 3})
+        self.assertEqual(pl.read_csv(self.out_dir / "features.csv").height, 5)
+
+    def test_the_pca_is_refitted_on_the_kept_profiles(self) -> None:
+        """The fit counts five wells, not the seven the input holds."""
+        self._run()
+
+        self.assertEqual(self._summary()["feature_sets"]["figures"]["pca_fit"]["n_wells_fitted"], 5)
+
+    def test_summary_counts_the_compound_basis(self) -> None:
+        """One compound over two wells, counted under the basis's name and never named."""
+        self._run()
+        summary = self._summary()
+
+        self.assertEqual(
+            summary["compound_basis"],
+            {"basis": PUBLISHED_DATA_BASIS, "n_compounds_excluded": 1, "n_rows_excluded": 2},
+        )
+        self.assertNotIn("compound-basis", json.dumps(summary))
+
+    def test_the_console_report_gives_the_counts(self) -> None:
+        """The run says what the basis removed."""
+        out = StringIO()
+        self._run(stdout=out)
+
+        self.assertIn(
+            f"compound basis: {PUBLISHED_DATA_BASIS}; 1 compound(s) excluded (2 rows)",
+            out.getvalue(),
+        )
+
+    def test_a_missing_input_of_the_rule_fails_before_anything_is_written(self) -> None:
+        """Without S8 or the authors' input the rule cannot run, so nothing is published."""
+        for flag in ("table_s8", "compound_names"):
+            with (
+                self.subTest(missing=flag),
+                self.assertRaisesMessage(CommandError, f"--{flag.replace('_', '-')}"),
+            ):
+                self._run(**{flag: None})
+            self.assertFalse(self.out_dir.exists(), flag)
+            self.assertIsNone(DrrDatasetData.get_data(SLUG), flag)
+
+    def test_a_missing_input_leaves_a_previous_generation_intact(self) -> None:
+        """A re-run that forgot a flag cannot republish the cut compounds."""
+        self._run()
+        before = self._artefact_bytes()
+
+        with self.assertRaisesMessage(CommandError, "--compound-names"):
+            self._run(compound_names=None)
+
+        self.assertEqual(self._artefact_bytes(), before)
+
+    def test_an_unregistered_compound_basis_writes_nothing(self) -> None:
+        """A screen with a channel map and a plate basis but no compound basis fails first."""
+        with (
+            patch.dict(CHANNEL_MAPS, {"other-screen": channel_map(SLUG)}),
+            patch.dict(EXCLUDED_PLATES, {"other-screen": ()}),
+            self.assertRaisesMessage(CommandError, "No compound basis is registered"),
+            override_settings(MEDIA_ROOT=str(self.media)),
+        ):
+            call_command(
+                "drr_precompute",
+                slug="other-screen",
+                input=str(self.input_path),
+                metadata=str(self.metadata_path),
+                plate_metadata=str(self.plate_metadata_path),
+            )
+
+        self.assertFalse((self.media / "drr" / "other-screen").exists())
+        self.assertIsNone(DrrDatasetData.get_data("other-screen"))
+
+    def test_both_digests_move_when_the_basis_changes(self) -> None:
+        """The same files under no rule are another data set; the feature digest holds."""
+        self._run()
+        feature_sha, inputs_sha, source_hash = self._digests()
+
+        with patch.dict(COMPOUND_BASES, {SLUG: None}):
+            self._run()
+        second_feature_sha, second_inputs_sha, second_source_hash = self._digests()
+
+        self.assertEqual(second_feature_sha, feature_sha)
+        self.assertNotEqual(second_inputs_sha, inputs_sha)
+        self.assertNotEqual(second_source_hash, source_hash)
+
+    def test_an_unchanged_basis_reproduces_both_digests(self) -> None:
+        """Same files, same basis: all three digests come out identical."""
+        self._run()
+        first = self._digests()
+
+        self._run()
+
+        self.assertEqual(self._digests(), first)
+
+    def test_the_infection_reference_radar_is_unchanged(self) -> None:
+        """It contrasts two control populations, so the cut leaves it byte for byte."""
+        with patch.dict(COMPOUND_BASES, {SLUG: None}):
+            self._run()
+        uncut = DrrDatasetData.get_data(SLUG).data
+
+        self._run()
+        cut = DrrDatasetData.get_data(SLUG).data
+
+        self.assertEqual(cut["radar_infected"], uncut["radar_infected"])
+        self.assertNotEqual(cut["radar_compound"], uncut["radar_compound"])

@@ -6,6 +6,7 @@ from datetime import date, datetime
 from html import unescape
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import polars as pl
 from django.core.cache import cache
@@ -19,19 +20,27 @@ from wagtail.test.utils import WagtailPageTestCase
 
 from cms.pages.dashboard import DashboardPage, DashboardTopic
 from cms.pages.dashboard_index import DashboardIndexPage
-from cms.pages.drr_dataset import DrrDatasetPage
+from cms.pages.drr_dataset import _PCA_FIGURE, DrrDatasetPage
 from cms.pages.home import HomePage
 from cms.pages.topics import TopicPage
 from cms.pages.topics_index import TopicsIndexPage
 from cms.snippets.dashboard_data import DashboardData
 from cms.snippets.drr_dataset_data import DrrDatasetData
-from cms.tests.drr.test_drr_precompute import FEATURE_CSV, METADATA_TSV, PLATE_METADATA_TSV
+from cms.tests.drr.test_drr_precompute import (
+    FEATURE_CSV,
+    METADATA_TSV,
+    PLATE_METADATA_TSV,
+    write_publication_inputs,
+)
 from cms.tests.utils import create_test_image, use_temp_media_root
+from dashboard_visualisation.drr.figures import PCA_DEFAULT_COLOURING
+from dashboard_visualisation.drr.publication import COMPOUND_BASES
 
-# A representative, fully-populated summary payload, carrying the FREYA-2557
-# reconciliation block. Counts use comma-grouped values so the
-# ``intcomma`` render path is asserted unambiguously (Plotly div ids never carry
-# commas), and the reconciliation ids are distinctive tokens.
+# A representative, fully-populated summary payload. Counts use comma-grouped
+# values so the ``intcomma`` render path is asserted unambiguously (Plotly div
+# ids never carry commas). It keeps the FREYA-2557 reconciliation block, which
+# precompute still writes: the page must withhold a report the payload carries
+# (FREYA-3077), and a fixture without the block could not tell the two apart.
 FULL_SUMMARY = {
     "n_compounds": 821,
     "n_plates": 22,
@@ -96,6 +105,14 @@ FULL_SUMMARY = {
                     {"column": "AreaShape_FormFactor_nuclei", "n_clipped": 311}
                 ],
             },
+            # The PCA leaves out the near-empty wells the downloads keep, so the
+            # panel says how many (FREYA-3200).
+            "pca_fit": {
+                "column": "Count_nuclei",
+                "min_nuclei": 50,
+                "n_wells_fitted": 6681,
+                "n_near_empty_wells": 98,
+            },
             "used_by": ["pca", "radar_compound", "radar_infected"],
         },
     },
@@ -118,6 +135,15 @@ FULL_SUMMARY = {
 # tests pin is the round trip — the page redirects to whatever is stored — not
 # this particular study page.
 UPSTREAM_BIA_URL = "https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD2580"
+
+# What each download carries, in the words the page uses (FREYA-3240): a row of
+# the feature table is one of the summary's profiles, and its columns are the
+# loader's metadata columns, then every feature column as delivered.
+FEATURES_DESCRIPTION = (
+    "Each row is one profile: the plate, well, compound, dose and population it comes from, "
+    "then every feature column as delivered."
+)
+COMPOUND_DESCRIPTION = "One compound's rows of the same table, as a CSV file."
 
 
 class DrrDatasetPageTestCase(WagtailPageTestCase):
@@ -286,7 +312,9 @@ class TestDrrDatasetPageRender(DrrDatasetPageTestCase):
         self.assertContains(response, "Well populations")
         self.assertContains(response, "Treated: 6,800")
         self.assertContains(response, "Infected control (DMSO): 900")
-        self.assertContains(response, "Positive control: 598")
+        self.assertContains(response, "Cell Painting positive control: 598")
+        # The longest names wrap at 320 px, so the badge grows instead of overflowing.
+        self.assertContains(response, 'class="badge badge-outline h-auto">Treated: 6,800')
         self.assertNotContains(response, "negcon")
         self.assertNotContains(response, "poscon")
         self.assertNotContains(response, "trt:")
@@ -306,25 +334,37 @@ class TestDrrDatasetPageRender(DrrDatasetPageTestCase):
         self.assertContains(response, "clipped to &plusmn;50")
         self.assertContains(response, "the downloads carry all of them, as delivered")
 
+        # The PCA leaves out the near-empty wells and the downloads do not, so
+        # the panel gives the count and the threshold (FREYA-3200).
+        self.assertContains(
+            response, "The PCA leaves out 98 near-empty wells (fewer than 50 nuclei);"
+        )
+        self.assertContains(response, "the downloads keep them.")
+
         # No column token reaches a reader: they are the authors' internal slot
         # names, and they mean opposite stains on the two screens (FREYA-2923).
         self.assertNotContains(response, "illumCONC")
         self.assertNotContains(response, "illumMITO")
 
-        # Compound-metadata reconciliation block (FREYA-2557).
-        self.assertContains(response, "Compound metadata reconciliation")
-        self.assertContains(response, "651")  # n_annotated
-        self.assertContains(response, "165")  # n_unannotated
-        self.assertContains(response, "Unannotated compound IDs (2)")
-        self.assertContains(response, "CBK000900, CBK000901")
+        # The reconciliation block is gone, though the summary still carries it
+        # (FREYA-3077): its one unannotated id is DMSO, which the annotation
+        # file has no row for, so the box reported a naming rule as a data gap.
+        self.assertNotContains(response, "Compound metadata reconciliation")
+        self.assertNotContains(response, "Unannotated compound IDs")
+        self.assertNotContains(response, "CBK000900")
 
         # Source provenance.
         self.assertContains(response, "datasetForPLS-DA.csv")
         self.assertContains(response, "0f1e2d3c4b5a6978")
 
-        # Figure rendered server-side through the inherited PlotlyFigureBlock path.
+        # The PCA is rendered server-side from the page's own partial, with the
+        # page's alt text; the PCA block left in content draws nothing (FREYA-3201).
+        self.assertContains(response, 'id="drr-pca"', count=1)
         self.assertContains(response, 'class="plotly-figure"')
-        self.assertContains(response, 'aria-label="PCA plot"')
+        self.assertContains(
+            response, f'aria-label="{_PCA_FIGURE["alt_text"]}, coloured by population"'
+        )
+        self.assertNotContains(response, 'aria-label="PCA plot"')
 
     def test_an_unnamed_population_renders_as_itself_rather_than_failing(self) -> None:
         """A summary token with no name is shown raw; the page still renders.
@@ -346,11 +386,18 @@ class TestDrrDatasetPageRender(DrrDatasetPageTestCase):
         self.assertContains(response, "Treated: 6,800")
         self.assertContains(response, "mystery: 12")
 
-    def test_figure_falls_back_when_figure_json_missing(self) -> None:
-        """With no precomputed figure JSON the block shows its unavailable-data fallback."""
+    def test_no_pca_is_drawn_without_precomputed_figure_json(self) -> None:
+        """Without data the PCA section is withheld and the content's PCA block draws nothing.
+
+        The block used to show its unavailable-data fallback; the page draws the
+        PCA itself now (FREYA-3201), so neither a section nor a fallback appears.
+        """
         response = self.client.get(self.page.url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Chart data is not available for this figure.")
+        self.assertNotContains(response, 'id="drr-pca"')
+        self.assertNotContains(response, "Principal component analysis")
+        self.assertNotContains(response, 'aria-label="PCA plot"')
+        self.assertNotContains(response, "Chart data is not available for this figure.")
         self.assertNotContains(response, 'class="plotly-figure"')
 
     def test_summary_panel_hidden_without_data(self) -> None:
@@ -384,11 +431,104 @@ class TestDrrDatasetPageRender(DrrDatasetPageTestCase):
         self.assertNotContains(response, ">Channels<")
         self.assertNotContains(response, "excluded from figures")
         self.assertNotContains(response, "The figures are computed on")
+        self.assertNotContains(response, "The PCA leaves out")
         # A token must never reach a reader, least of all as a stain name.
         self.assertNotContains(response, "PHAandWGA")
         # The panel is otherwise intact, so the gap is legible as a stale artefact.
         self.assertContains(response, "Summary statistics")
         self.assertContains(response, "nuclei, cells, cytoplasm")
+
+    def test_a_pre_3200_summary_says_nothing_about_the_pca_fit(self) -> None:
+        """A summary precomputed before FREYA-3200 has no ``pca_fit``, so it states no count.
+
+        Its PCA was fitted on every well, so a sentence about near-empty wells
+        left out would be untrue of the figure beside it. The figure-basis
+        sentence, which predates it, still renders.
+        """
+        figures = {
+            key: value
+            for key, value in FULL_SUMMARY["feature_sets"]["figures"].items()
+            if key != "pca_fit"
+        }
+        DrrDatasetData.objects.create(
+            dataset_slug="sars-cov2-a549-ace2-validation",
+            data={"pca": {"data": [], "layout": {}}},
+            summary={
+                **FULL_SUMMARY,
+                "feature_sets": {**FULL_SUMMARY["feature_sets"], "figures": figures},
+            },
+            source_file_hash="deadbeefcafe0002",
+        )
+
+        response = self.client.get(self.page.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "The PCA leaves out")
+        self.assertNotContains(response, "near-empty")
+        self.assertContains(response, "The figures are computed on")
+
+
+class TestDrrDatasetPageIntroduction(DrrDatasetPageTestCase):
+    """The editorial content opens the page, above the summary panel (FREYA-3240).
+
+    It is Wagtail content rather than template text, so the introduction can be
+    reviewed and changed without a deploy.
+    """
+
+    INTRODUCTION = "This page presents a drug-repurposing screen."
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        """Publish a DRR page whose content is one introductory text block."""
+        super().setUpTestData()
+        cls.image = create_test_image(title="DRR Intro", file_name="drr-intro.jpg")
+        cls.page = DrrDatasetPage(
+            title="DRR Introduction",
+            slug="drr-introduction",
+            description="The introduction opens the page.",
+            image=cls.image,
+            data_status="active",
+            cell_line="A549-ACE2",
+            content=[{"type": "text", "value": f"<p>{cls.INTRODUCTION}</p>"}],
+        )
+        cls.index.add_child(instance=cls.page)
+        cls.page.save_revision().publish()
+
+    def setUp(self) -> None:
+        """Give the page a summary and a PCA, and clear the render caches."""
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+        DrrDatasetData.objects.create(
+            dataset_slug="drr-introduction",
+            data={"pca": {"data": [], "layout": {}}},
+            summary=FULL_SUMMARY,
+            source_file_hash="intro-hash",
+        )
+
+    def assert_the_introduction_opens_the_page(self) -> None:
+        """Assert the metadata, then the introduction, then the summary panel and the PCA."""
+        body = self.client.get(self.page.url).content.decode()
+
+        self.assertEqual(body.count(self.INTRODUCTION), 1)
+        positions = [
+            body.index("A549-ACE2"),
+            body.index(self.INTRODUCTION),
+            body.index('id="drr-summary-heading"'),
+            body.index('id="drr-pca-heading"'),
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_the_introduction_comes_before_the_summary_panel(self) -> None:
+        """Rendered straight from the stream."""
+        self.assert_the_introduction_opens_the_page()
+
+    def test_the_table_of_contents_path_keeps_the_introduction_on_top(self) -> None:
+        """With the TOC on, the content is rendered through the TOC tag, in the same place."""
+        self.page.show_toc = True
+        self.page.save_revision().publish()
+
+        self.assert_the_introduction_opens_the_page()
 
 
 class TestDrrDatasetDownloadsWired(DrrDatasetPageTestCase):
@@ -447,6 +587,18 @@ class TestDrrDatasetDownloadsWired(DrrDatasetPageTestCase):
         self.assertContains(response, "Download features (CSV)")
         self.assertNotContains(response, "Download raw images")
 
+    def test_the_feature_downloads_say_what_they_contain(self) -> None:
+        """One plain sentence under the buttons: what a row is, and which columns (FREYA-3240)."""
+        DrrDatasetData.objects.create(
+            dataset_slug="drr-downloads-wired",
+            summary={"n_compounds": 1},
+            data={},
+        )
+        body = self.client.get(self.page.url).content.decode()
+
+        self.assertEqual(body.count(FEATURES_DESCRIPTION), 1)
+        self.assertLess(body.index("Download features (Parquet)"), body.index(FEATURES_DESCRIPTION))
+
 
 class TestDrrCompoundPicker(DrrDatasetPageTestCase):
     """The on-page compound picker (FREYA-2583).
@@ -456,9 +608,9 @@ class TestDrrCompoundPicker(DrrDatasetPageTestCase):
     offers is an id the route can serve, and every id it can serve is offered.
     That each one downloads is ``test_drr_compound_download.py``'s.
 
-    The fixture mirrors the real index's shape rather than only the three
-    columns the picker reads — including ``pert_iname``, which FREYA-2628 put
-    there and which this control deliberately does not label from.
+    The fixture mirrors the real index's shape rather than only the columns
+    the picker reads — including ``pert_iname``, which FREYA-2628 put there and
+    which labels a compound only when it has no CBCS name (FREYA-3126).
     """
 
     COMPOUND_INDEX_ROWS = {
@@ -536,6 +688,25 @@ class TestDrrCompoundPicker(DrrDatasetPageTestCase):
         self.write_compound_index()
 
         self.assertEqual([option["label"] for option in self.compounds()], self.EXPECTED_LABELS)
+
+    def test_a_compound_without_a_cbcs_name_is_labelled_by_its_pert_iname(self) -> None:
+        """Nirmatrelvir has no CBCS row, so the picker names it from the lookup."""
+        self.write_feature_table()
+        self.write_compound_index(
+            {
+                "cbkid": ["CBK1", "DO8167002"],
+                "cbkid_normalized": ["CBK1", None],
+                "kind": ["compound", "compound"],
+                "n_profiles": [2, 4],
+                "name": ["Remdesivir", None],
+                "pert_iname": ["gs-5734", "Nirmatrelvir"],
+            }
+        )
+
+        self.assertEqual(
+            [option["label"] for option in self.compounds()],
+            ["Nirmatrelvir (DO8167002)", "Remdesivir (CBK1)"],
+        )
 
     def test_every_downloadable_compound_is_offered_exactly_once(self) -> None:
         """The option set is the feature table's ``cbkid`` set: nothing hidden, nothing spurious."""
@@ -741,6 +912,19 @@ class TestDrrCompoundPicker(DrrDatasetPageTestCase):
         for label in self.EXPECTED_LABELS:
             self.assertContains(response, label)
         self.assertContains(response, '<option value="[stau]">')
+
+    def test_the_compound_download_says_what_it_contains(self) -> None:
+        """A sentence before the picker names the slice it downloads (FREYA-3240)."""
+        self.write_feature_table()
+        self.write_compound_index()
+
+        body = self.client.get(self.page.url).content.decode()
+
+        self.assertEqual(body.count(COMPOUND_DESCRIPTION), 1)
+        self.assertLess(
+            body.index(COMPOUND_DESCRIPTION),
+            body.index(f'action="{self.page.url}download/compound/"'),
+        )
 
     def test_every_rendered_option_downloads(self) -> None:
         """Walk the select the visitor actually sees, not the context it was built from."""
@@ -988,7 +1172,7 @@ class TestDrrDatasetSliceAcceptance(DrrDatasetPageTestCase):
         cache.clear()
 
     def test_precompute_output_renders_on_the_page(self) -> None:
-        """drr_precompute output reaches the page: summary, reconciliation, and figure."""
+        """drr_precompute output reaches the page: summary and figure."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
@@ -1003,7 +1187,12 @@ class TestDrrDatasetSliceAcceptance(DrrDatasetPageTestCase):
         # The registered screen: the fixture is this screen's data in miniature,
         # and precompute resolves its channel map by slug (FREYA-2923).
         slug = "sars-cov2-a549-ace2-validation"
-        with override_settings(MEDIA_ROOT=str(media)):
+        # No name lookup or Table S8 here, so the screen's compound basis is off;
+        # TestDrrPublicationCut runs the page with it on.
+        with (
+            override_settings(MEDIA_ROOT=str(media)),
+            patch.dict(COMPOUND_BASES, {slug: None}),
+        ):
             call_command(
                 "drr_precompute",
                 slug=slug,
@@ -1039,9 +1228,73 @@ class TestDrrDatasetSliceAcceptance(DrrDatasetPageTestCase):
         self.assertEqual(row.summary["n_plates"], 2)
         self.assertIn("pca", row.data)
 
-        # The precomputed summary, reconciliation, and figure all reach the page.
+        # The precomputed summary and figure reach the page.
         self.assertContains(response, "Summary statistics")
-        self.assertContains(response, "Compound metadata reconciliation")
-        self.assertContains(response, "CBK3")  # the fixture's unmatched compound id
-        self.assertContains(response, "Unannotated compound IDs (1)")
         self.assertContains(response, 'class="plotly-figure"')
+
+        # The reconciliation report is still computed and stored, and is not
+        # rendered (FREYA-3077). The fixture's unmatched id is not asserted
+        # absent: the compound picker offers every precomputed id, this one
+        # included.
+        self.assertIn("compound_reconciliation", row.summary)
+        self.assertNotContains(response, "Compound metadata reconciliation")
+        self.assertNotContains(response, "Unannotated compound IDs")
+
+
+class TestDrrPublicationCut(DrrDatasetPageTestCase):
+    """A compound the screen's basis removes is on no surface of the page (C-Q34).
+
+    The fixture is ``test_drr_precompute``'s cut: CBK1 scored, CBK5 unscored but in
+    the authors' input, CBK3 in neither.
+    """
+
+    slug = "sars-cov2-a549-ace2-validation"
+
+    def setUp(self) -> None:
+        """Precompute the cut into an isolated media root and publish its page."""
+        super().setUp()
+        cache.clear()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        inputs = write_publication_inputs(base)
+        self.enterContext(override_settings(MEDIA_ROOT=str(base / "media")))
+        call_command("drr_precompute", slug=self.slug, title="Cut DRR", **inputs)
+
+        self.page = DrrDatasetPage(
+            title="Cut DRR",
+            slug=self.slug,
+            description="The publication cut, end to end.",
+            image=create_test_image(title="DRR Cut", file_name="drr-cut.jpg"),
+            data_status="active",
+            cell_line="A549-ACE2",
+        )
+        self.index.add_child(instance=self.page)
+        self.page.save_revision().publish()
+
+    def _get(self, route: str, cbkid: str) -> int:
+        """Return the status of one of the page's routes for one compound."""
+        query = {"cbkid": cbkid}
+        if route == "pca/":
+            query["colour"] = PCA_DEFAULT_COLOURING
+        return self.client.get(f"{self.page.url}{route}", query).status_code
+
+    def test_a_removed_compound_404s_on_every_per_compound_route(self) -> None:
+        """download/compound/, figure/ and pca/ have nothing for CBK3."""
+        for route in ("download/compound/", "figure/", "pca/"):
+            with self.subTest(route=route):
+                self.assertEqual(self._get(route, "CBK3"), 404)
+
+    def test_a_kept_unscored_compound_is_served_on_every_per_compound_route(self) -> None:
+        """CBK5, from the authors' input, answers where CBK3 does not."""
+        for route in ("download/compound/", "figure/", "pca/"):
+            with self.subTest(route=route):
+                self.assertEqual(self._get(route, "CBK5"), 200)
+
+    def test_no_picker_offers_a_removed_compound(self) -> None:
+        """The page names CBK3 nowhere, while its pickers offer CBK5."""
+        response = self.client.get(self.page.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "CBK3")
+        self.assertContains(response, 'value="CBK5"')

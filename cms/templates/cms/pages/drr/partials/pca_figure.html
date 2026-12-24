@@ -1,0 +1,24 @@
+{% load plotly_js %}
+
+{% comment %}
+The DRR PCA in one colouring, rendered identically by the page and by the PCA's
+swap route, so the swapped figure keeps its id and repeated swaps keep working.
+The caption comes first: what the colour, the marker size and any chosen
+compound show is read together above the plot, and changes with it (FREYA-3240).
+{% endcomment %}
+<figure id="drr-pca" class="my-8" role="img" aria-label="{{ figure.alt_text }}">
+    {% if figure.caption %}
+    <figcaption class="mb-3 text-sm text-pp-dark-grey">
+        {{ figure.caption }}
+    </figcaption>
+    {% endif %}
+
+    {% if figure.plot_html %}
+    {% plotlyjs_once %}
+    <div class="plotly-figure" style="height: {{ figure.height }}px;">
+        {{ figure.plot_html|safe }}
+    </div>
+    {% else %}
+    <p class="text-sm text-gray-500">Chart data is not available for this figure.</p>
+    {% endif %}
+</figure>

@@ -16,13 +16,19 @@ a valid answer and a visible one.
 The deposit's own image metadata is then read as a check: every published row
 should resolve to one deposited image on (plate, well), and the count that does not
 is recorded rather than assumed to be zero.
+
+The same join gives the plate manifest (FREYA-2582): which upstream plate archives
+hold a selection of compounds. Precompute writes the map; the page reads it with
+the root stored in ``summary.json`` and never asks the archive anything.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import polars as pl
 
@@ -41,6 +47,12 @@ PLATE_METADATA_COLUMNS: list[str] = ["Files", "barcode", "well_id"]
 # The feature table's plate and well columns.
 _PLATE_COLUMN = "Metadata_Barcode"
 _WELL_COLUMN = "Metadata_Well"
+
+# The upstream archive publishes one bundle per plate, each about this size.
+ARCHIVE_GIB = 228
+
+# ``plates.parquet``: one row per compound and plate archive it sits on.
+PLATE_MAP_COLUMNS: list[str] = ["cbkid", "plate_stem", "archive_path"]
 
 
 def excluded_plates(dataset_slug: str) -> tuple[str, ...]:
@@ -67,6 +79,26 @@ def excluded_plates(dataset_slug: str) -> tuple[str, ...]:
         ) from error
 
 
+def plate_basis_token(stems: tuple[str, ...]) -> str:
+    """Return a token naming the plate basis, for the digests.
+
+    Changing the basis moves every artefact while no input file moves, so
+    without it both digests would stay put: the render caches keyed on
+    ``source_file_hash`` would serve the previous figures for a day, and the
+    data-updated date would not see new data (FREYA-3128). The token goes into
+    the digests only; the stems themselves stay out of every artefact.
+
+    Args:
+        stems: The plate stems the run leaves out.
+
+    Returns:
+        The distinct stems sorted, so neither declaration order nor a repeated
+        stem is a change, and present even when empty, so "no plate excluded" is
+        a basis of its own.
+    """
+    return "plate-basis:" + ",".join(sorted(set(stems)))
+
+
 def _plate_stem(column: str) -> pl.Expr:
     """Return the plate stem of a barcode column: everything before the first ``_``.
 
@@ -86,7 +118,20 @@ def exclude_plates(table: FeatureTable, stems: tuple[str, ...]) -> tuple[Feature
     Returns:
         The table without those rows, with its column split unchanged, and the
         number of rows removed.
+
+    Raises:
+        ValueError: If any row has a null or empty barcode. Such a row is on no
+            plate, so it can be neither kept nor excluded; a null would otherwise
+            be dropped by the filter and counted as excluded (FREYA-3127).
     """
+    barcode = pl.col(_PLATE_COLUMN).cast(pl.String)
+    n_unplated = table.frame.select((barcode.is_null() | (barcode == "")).sum()).item()
+    if n_unplated:
+        raise ValueError(
+            f"Feature table has {n_unplated} row(s) with a null or empty '{_PLATE_COLUMN}'. "
+            "A row on no plate cannot be checked against the plate basis, so it is neither "
+            "published nor counted as excluded."
+        )
     kept = table.frame.filter(~_plate_stem(_PLATE_COLUMN).is_in(list(stems)))
     return dataclasses.replace(table, frame=kept), table.frame.height - kept.height
 
@@ -101,9 +146,12 @@ def load_plate_metadata(path: str | Path) -> pl.DataFrame:
         One row per deposited (plate stem, well), with its archive path.
 
     Raises:
-        ValueError: If a required column is missing.
+        ValueError: If the file is empty or a required column is missing.
     """
-    header = pl.read_csv(path, separator="\t", n_rows=0).columns
+    try:
+        header = pl.read_csv(path, separator="\t", n_rows=0).columns
+    except pl.exceptions.NoDataError as error:
+        raise ValueError(f"Plate metadata file {path} is empty: it has no header row.") from error
     missing = [column for column in PLATE_METADATA_COLUMNS if column not in header]
     if missing:
         raise ValueError(
@@ -144,6 +192,70 @@ def unresolved_rows(table: FeatureTable, plate_metadata: pl.DataFrame) -> int:
         on=["plate_stem", "well_id"],
         how="anti",
     ).height
+
+
+def build_plate_map(table: FeatureTable, plate_metadata: pl.DataFrame) -> pl.DataFrame:
+    """Map each compound to the plate archives its treated wells were imaged on.
+
+    Only treated wells are mapped: the compound table the manifest reads its
+    selection from holds treated compounds only, so a control's plates could
+    never be asked for. The ``cbkid`` is kept exactly as the feature table
+    carries it, because that table is keyed on the same raw id; normalising it
+    here would lose the compounds whose id normalisation rewrites. A row that
+    resolves to no deposited image maps to nothing.
+
+    Args:
+        table: The feature table as published, after the exclusion.
+        plate_metadata: The deposit's keys, from ``load_plate_metadata``.
+
+    Returns:
+        Distinct ``PLATE_MAP_COLUMNS`` rows, sorted.
+    """
+    keys = table.frame.filter(pl.col("pert_type") == "trt").select(
+        pl.col("cbkid").cast(pl.String),
+        _plate_stem(_PLATE_COLUMN).alias("plate_stem"),
+        pl.col(_WELL_COLUMN).cast(pl.String).alias("well_id"),
+    )
+    return (
+        keys.join(plate_metadata, on=["plate_stem", "well_id"], how="inner")
+        .select(PLATE_MAP_COLUMNS)
+        .drop_nulls()
+        .unique()
+        .sort(PLATE_MAP_COLUMNS)
+    )
+
+
+def plate_manifest(plate_map: pl.DataFrame, cbkids: Iterable[str], bia_root: str) -> dict[str, Any]:
+    """List the plate archives a selection of compounds sits on.
+
+    Args:
+        plate_map: ``plates.parquet``, from ``build_plate_map``.
+        cbkids: The selected compound ids.
+        bia_root: The archive's file root, as stored at precompute time.
+
+    Returns:
+        ``archives`` — one ``plate_stem`` / ``archive_path`` / ``url`` record per
+        distinct archive, sorted by path, each URL ``<root>/Files/<path>`` — plus
+        ``archive_gib``, ``n_compounds``, ``n_plates`` and ``total_gib``, the
+        plates times ``ARCHIVE_GIB``.
+    """
+    selected = sorted(set(cbkids))
+    root = bia_root.rstrip("/")
+    rows = (
+        plate_map.filter(pl.col("cbkid").is_in(selected))
+        .select("plate_stem", "archive_path")
+        .unique(subset=["archive_path"], keep="first")
+        .sort("archive_path")
+        .iter_rows(named=True)
+    )
+    archives = [{**row, "url": f"{root}/Files/{quote(row['archive_path'])}"} for row in rows]
+    return {
+        "archives": archives,
+        "archive_gib": ARCHIVE_GIB,
+        "n_compounds": len(selected),
+        "n_plates": len(archives),
+        "total_gib": len(archives) * ARCHIVE_GIB,
+    }
 
 
 def plate_basis_report(
