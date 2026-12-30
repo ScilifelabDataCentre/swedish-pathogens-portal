@@ -191,9 +191,9 @@ class SearchTestCase(WagtailPageTestCase):
         self.assertContains(resp, f'class="sr-only">{panel_text}</label>')
         self.assertContains(resp, 'placeholder="Search the portal"')
         self.assertContains(resp, 'class="sr-only">Search the portal</label>')
-        # The menu's own field is for phones only: from `md` up the header has the toggle,
-        # which the open menu covers.
-        self.assertContains(resp, 'role="search" class="mb-2 md:hidden"')
+        # The open menu covers the header's toggle, so the menu's own field shows at every
+        # width that has the menu: no responsive class hides it.
+        self.assertContains(resp, 'role="search" class="mb-2"')
 
     def test_post_is_rejected(self) -> None:
         """Both endpoints take their query from the URL, so a POST gets 405."""
