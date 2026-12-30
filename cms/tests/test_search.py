@@ -191,8 +191,8 @@ class SearchTestCase(WagtailPageTestCase):
         self.assertContains(resp, f'class="sr-only">{panel_text}</label>')
         self.assertContains(resp, 'placeholder="Search the portal"')
         self.assertContains(resp, 'class="sr-only">Search the portal</label>')
-        # The toggle shows from `md` up, so the menu's own field stops there: below the
-        # `nav` breakpoint both are on screen, and two search boxes is one too many.
+        # The menu's own field is for phones only: from `md` up the header has the toggle,
+        # which the open menu covers.
         self.assertContains(resp, 'role="search" class="mb-2 md:hidden"')
 
     def test_post_is_rejected(self) -> None:
