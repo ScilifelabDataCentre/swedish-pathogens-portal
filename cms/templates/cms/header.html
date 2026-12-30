@@ -132,125 +132,127 @@
             </div>
         </div>
     </div>
+</header>
 
-    <!-- Mobile Menu (agreed structure: mirrors desktop); scrollable when content overflows -->
-    <nav id="mobile-menu"
-         class="nav:hidden hidden fixed inset-0 z-40 bg-white overflow-y-auto overflow-x-hidden pt-4
-         min-h-0 [-webkit-overflow-scrolling:touch] overscroll-y-contain"
-         role="navigation"
-         aria-label="Mobile navigation">
-        <div class="container p-6">
-            <!-- Close menu button (visible inside overlay) -->
-            <button
-                type="button"
-                onclick="toggleMobileMenu()"
-                class="flex items-center gap-2 ml-auto text-pp-dark-blue font-medium focus-visible:rounded
-                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-                aria-label="Close navigation menu">
-                <span>Close menu</span>
-                <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-                </svg>
-            </button>
-            <hr class="my-4 border-pp-pale-grey">
-            <div class="flex flex-col gap-4" aria-label="Main links">
-                <!-- Phones only: from `md` up the header search toggle is visible, even with
-                     this menu open, so a field here would be the second one on screen. -->
-                <form method="get" action="{% url 'search' %}" role="search" class="mb-2 md:hidden">
-                    <label for="mobile-search" class="sr-only">Search the portal</label>
-                    <div class="input input-accent w-full pe-1">
-                        <input id="mobile-search" type="search" name="q" required
-                            class="grow" placeholder="Search the portal" maxlength="100">
-                        <button type="submit" class="btn btn-ghost btn-sm btn-square" aria-label="Search">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                    d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"></path>
+<!-- Mobile Menu (agreed structure: mirrors desktop); scrollable when content overflows.
+     Keep it outside <header>: collapse_header.js transforms the header on scroll, and a
+     transformed parent confines a fixed menu to its own height. -->
+<nav id="mobile-menu"
+     class="nav:hidden hidden fixed inset-0 z-50 bg-white overflow-y-auto overflow-x-hidden pt-4
+     min-h-0 [-webkit-overflow-scrolling:touch] overscroll-y-contain"
+     role="navigation"
+     aria-label="Mobile navigation">
+    <div class="container p-6">
+        <!-- Close menu button (visible inside overlay) -->
+        <button
+            type="button"
+            onclick="toggleMobileMenu()"
+            class="flex items-center gap-2 ml-auto text-pp-dark-blue font-medium focus-visible:rounded
+            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
+            aria-label="Close navigation menu">
+            <span>Close menu</span>
+            <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+            </svg>
+        </button>
+        <hr class="my-4 border-pp-pale-grey">
+        <div class="flex flex-col gap-4" aria-label="Main links">
+            <!-- Shown at every width that has this menu: while open, the menu covers the
+                 header's search toggle. -->
+            <form method="get" action="{% url 'search' %}" role="search" class="mb-2">
+                <label for="mobile-search" class="sr-only">Search the portal</label>
+                <div class="input input-accent w-full pe-1">
+                    <input id="mobile-search" type="search" name="q" required
+                        class="grow" placeholder="Search the portal" maxlength="100">
+                    <button type="submit" class="btn btn-ghost btn-sm btn-square" aria-label="Search">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"></path>
+                        </svg>
+                    </button>
+                </div>
+            </form>
+            {% for item in header_menu %}
+                {% if item.has_submenu %}
+                <div role="group" aria-label="{{ item.title }}">
+                    <details class="group/details">
+                        <summary class="flex items-center text-pp-dark-blue font-medium uppercase tracking-wider
+                        list-none focus-visible:rounded focus-visible:outline-none focus-visible:ring-2
+                        focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
+                            <span>{{ item.title }}</span>
+                            <svg class="w-4 h-4 ml-2 transition-transform group-open/details:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                             </svg>
-                        </button>
-                    </div>
-                </form>
-                {% for item in header_menu %}
-                    {% if item.has_submenu %}
-                    <div role="group" aria-label="{{ item.title }}">
-                        <details class="group/details">
-                            <summary class="flex items-center text-pp-dark-blue font-medium uppercase tracking-wider
-                            list-none focus-visible:rounded focus-visible:outline-none focus-visible:ring-2
-                            focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
-                                <span>{{ item.title }}</span>
-                                <svg class="w-4 h-4 ml-2 transition-transform group-open/details:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-                                </svg>
-                            </summary>
-                            <ul class="list-none flex flex-col gap-3 border-l-2 border-pp-pale-grey mt-2 ml-4 pl-4
-                            *:text-pp-mid-blue *:focus-visible:outline-none *:focus-visible:ring-2
-                                *:focus-visible:ring-offset-2 *:focus-visible:rounded">
-                                {% for sub_item in item.sub_menu_items.all %}
-                                <li><a href="{{ sub_item.link }}">{{ sub_item.title }}</a></li>
-                                {% endfor %}
-                            </ul>
-                        </details>
-                    </div>
-                    {% else %}
-                    <div>
-                        <a href="{{ item.link }}"
-                            class="text-pp-dark-blue font-medium uppercase tracking-wider focus-visible:rounded
-                            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2">
-                            {{ item.title }}
-                        </a>
-                    </div>
-                    {% endif %}
-                {% endfor %}
-            </div>
+                        </summary>
+                        <ul class="list-none flex flex-col gap-3 border-l-2 border-pp-pale-grey mt-2 ml-4 pl-4
+                        *:text-pp-mid-blue *:focus-visible:outline-none *:focus-visible:ring-2
+                            *:focus-visible:ring-offset-2 *:focus-visible:rounded">
+                            {% for sub_item in item.sub_menu_items.all %}
+                            <li><a href="{{ sub_item.link }}">{{ sub_item.title }}</a></li>
+                            {% endfor %}
+                        </ul>
+                    </details>
+                </div>
+                {% else %}
+                <div>
+                    <a href="{{ item.link }}"
+                        class="text-pp-dark-blue font-medium uppercase tracking-wider focus-visible:rounded
+                        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2">
+                        {{ item.title }}
+                    </a>
+                </div>
+                {% endif %}
+            {% endfor %}
         </div>
-    </nav>
+    </div>
+</nav>
 
-    <script>
-        function toggleMobileMenu() {
+<script>
+    function toggleMobileMenu() {
+        const menu = document.getElementById('mobile-menu');
+        const button = document.getElementById('mobile-menu-button');
+        const menuIcon = document.getElementById('menu-icon');
+        const body = document.body;
+        const isExpanded = button.getAttribute('aria-expanded') === 'true';
+
+        if (isExpanded) {
+            menu.classList.add('hidden');
+            button.setAttribute('aria-expanded', 'false');
+            button.setAttribute('aria-label', 'Open navigation menu');
+            menuIcon.classList.remove('hidden');
+            // Re-enable body scrolling
+            body.style.overflow = '';
+        } else {
+            menu.classList.remove('hidden');
+            button.setAttribute('aria-expanded', 'true');
+            button.setAttribute('aria-label', 'Close navigation menu');
+            menuIcon.classList.add('hidden');
+            // Prevent body scrolling when menu is open
+            body.style.overflow = 'hidden';
+        }
+    }
+
+    // Close menu on Escape key
+    document.addEventListener('keydown', function(event) {
+        if (event.key === 'Escape') {
             const menu = document.getElementById('mobile-menu');
             const button = document.getElementById('mobile-menu-button');
-            const menuIcon = document.getElementById('menu-icon');
-            const body = document.body;
-            const isExpanded = button.getAttribute('aria-expanded') === 'true';
-
-            if (isExpanded) {
-                menu.classList.add('hidden');
-                button.setAttribute('aria-expanded', 'false');
-                button.setAttribute('aria-label', 'Open navigation menu');
-                menuIcon.classList.remove('hidden');
-                // Re-enable body scrolling
-                body.style.overflow = '';
-            } else {
-                menu.classList.remove('hidden');
-                button.setAttribute('aria-expanded', 'true');
-                button.setAttribute('aria-label', 'Close navigation menu');
-                menuIcon.classList.add('hidden');
-                // Prevent body scrolling when menu is open
-                body.style.overflow = 'hidden';
+            
+            if (!menu.classList.contains('hidden')) {
+                toggleMobileMenu();
+                button.focus();
             }
         }
+    });
 
-        // Close menu on Escape key
-        document.addEventListener('keydown', function(event) {
-            if (event.key === 'Escape') {
-                const menu = document.getElementById('mobile-menu');
-                const button = document.getElementById('mobile-menu-button');
-                
-                if (!menu.classList.contains('hidden')) {
-                    toggleMobileMenu();
-                    button.focus();
-                }
+    // Close menu when clicking on a link (common UX pattern)
+    const mobileMenuLinks = document.querySelectorAll('#mobile-menu a');
+    mobileMenuLinks.forEach(function(link) {
+        link.addEventListener('click', function() {
+            const menu = document.getElementById('mobile-menu');
+            if (!menu.classList.contains('hidden')) {
+                toggleMobileMenu();
             }
         });
-
-        // Close menu when clicking on a link (common UX pattern)
-        const mobileMenuLinks = document.querySelectorAll('#mobile-menu a');
-        mobileMenuLinks.forEach(function(link) {
-            link.addEventListener('click', function() {
-                const menu = document.getElementById('mobile-menu');
-                if (!menu.classList.contains('hidden')) {
-                    toggleMobileMenu();
-                }
-            });
-        });
-    </script>
-</header>
+    });
+</script>
