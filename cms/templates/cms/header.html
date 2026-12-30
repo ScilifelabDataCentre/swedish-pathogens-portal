@@ -157,9 +157,9 @@
         </button>
         <hr class="my-4 border-pp-pale-grey">
         <div class="flex flex-col gap-4" aria-label="Main links">
-            <!-- Phones only: from `md` up the header has its own search toggle. This menu
-                 covers it while open, so close the menu to reach it. -->
-            <form method="get" action="{% url 'search' %}" role="search" class="mb-2 md:hidden">
+            <!-- Shown at every width that has this menu: while open, the menu covers the
+                 header's search toggle. -->
+            <form method="get" action="{% url 'search' %}" role="search" class="mb-2">
                 <label for="mobile-search" class="sr-only">Search the portal</label>
                 <div class="input input-accent w-full pe-1">
                     <input id="mobile-search" type="search" name="q" required
